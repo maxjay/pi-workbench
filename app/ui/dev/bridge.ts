@@ -1,6 +1,6 @@
 // Development only: lets the page run in a plain browser, outside the app.
 // `npm run dev` starts wbd for each page and carries its lines over a
-// WebSocket at /wbd, the way the app carries them over Tauri.
+// WebSocket at /wbd, the way the app carries them over WebView2.
 //
 // It runs the same wbd the app does: ~/.local/bin/wbd, in WSL on Windows.
 // WBD names another one (on Windows, a path inside WSL).

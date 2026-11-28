@@ -6,20 +6,12 @@
 // before you write anything, works in a separate checkout of its branch,
 // and is told what you are on. Nothing said to it is posted.
 
-import {
-  batch,
-  createEffect,
-  createResource,
-  createSignal,
-  For,
-  on,
-  onCleanup,
-  onMount,
-  Show,
-} from 'solid-js';
+import { batch, createEffect, createResource, createSignal, For, onCleanup, Show } from 'solid-js';
 import { createStore, reconcile, unwrap } from 'solid-js/store';
 import { createAction } from '../../components/action';
 import { shutOnAway } from '../../components/shut';
+import { onEvent } from '../../daemon';
+import type { Event } from '../../protocol/Event';
 import type { Place } from '../../protocol/Place';
 import type { PullTo } from '../../protocol/PullTo';
 import type { Review } from '../../protocol/Review';
@@ -27,8 +19,8 @@ import type { Thread } from '../../protocol/Thread';
 import { dirOf } from '../../state/codespaces';
 import {
   addTalk,
-  changed,
   checks,
+  closeReview,
   dropTalks,
   loadFiles,
   openReview,
@@ -66,6 +58,9 @@ import { createTalker, why } from './talker';
 /** How many files' changes are asked for in one call. */
 const FILES_AT_ONCE = 20;
 
+/** What wbd says about an opened pull request. */
+type LiveEvent = Extract<Event, { event: 'review' | 'reviewGone' }>;
+
 /** What the middle shows. */
 type Shown = { kind: 'overview' } | { kind: 'checks' } | { kind: 'file'; path: string; at?: number };
 
@@ -86,54 +81,117 @@ export function PullPage(props: { tab: TabId; codespace: string; pr: number }) {
 function Page(props: { tab: TabId; codespace: string; dir: string; pr: number }) {
   const { dir, pr } = props;
   const key = `${dir}#${pr}`;
-  // Kept in a store and merged into, so a line that didn't change stays the
-  // same line on screen while the pull request is asked about again.
+  // Opened once and kept up to date by dova: each change to the pull request comes as an event,
+  // with the parts of it that changed. Nothing is asked again on a timer. Kept in a store and
+  // merged into, so a line that didn't change stays the same line on screen.
   const [data, setData] = createStore<{ review?: Review }>({});
   const [failure, setFailure] = createSignal<string>();
-  const load = async () => {
-    try {
-      const fresh = (await openReview(dir, pr)) as Review;
-      // A file whose changes came while this was on its way keeps them.
-      const had = data.review;
-      if (had && had.head === fresh.head && had.base === fresh.base) {
-        const here = new Map(
-          had.files.filter((file) => file.loaded).map((file) => [file.path, unwrap(file)]),
-        );
-        fresh.files = fresh.files.map((file) => (file.loaded ? file : (here.get(file.path) ?? file)));
-      }
-      setData('review', reconcile(fresh, { merge: true }));
-      setTitle(props.tab, fresh.pr.title);
-      setFailure();
-      void fill();
-    } catch (err) {
-      setFailure(why(err));
+  // The runs are asked for once, and again when Azure DevOps says the checks changed.
+  const [runs, { refetch: recheck }] = createResource(() => checks(dir, pr));
+  let subscription: string | undefined;
+  let closed = false;
+  /** While it is being opened, what wbd says about pull requests waits: it can come before the answer. */
+  let opening = false;
+  const early: LiveEvent[] = [];
+  /** Who waits for the pull request to show something, each asked again at every change. */
+  const waiters = new Set<() => void>();
+
+  const take = (fresh: Review) => {
+    const had = data.review;
+    if (had && had.head === fresh.head && had.base === fresh.base) {
+      // What changed in a file, asked for since its last push, is kept.
+      const here = new Map(had.files.filter((file) => file.loaded).map((file) => [file.path, unwrap(file)]));
+      fresh.files = fresh.files.map((file) => (file.loaded ? file : (here.get(file.path) ?? file)));
+    } else {
+      // Another push: what was asked of the last one is not waited for.
+      asking.clear();
+    }
+    setData('review', reconcile(fresh, { merge: true }));
+    setTitle(props.tab, fresh.pr.title);
+    setFailure();
+    for (const check of [...waiters]) check();
+    void fill();
+  };
+  const heard = (event: LiveEvent) => {
+    if (event.subscription !== subscription) return;
+    if (event.event === 'review') {
+      take(event.review);
+      if (event.sections.some((part) => part === 'checks' || part === 'statuses' || part === 'files'))
+        void recheck();
+    } else {
+      // dova stopped keeping it up to date. Opening it again reads it whole.
+      subscription = undefined;
+      void load();
     }
   };
+  async function load() {
+    opening = true;
+    try {
+      const opened = await openReview(dir, pr);
+      if (closed) return void closeReview(opened.subscription).catch(() => {});
+      subscription = opened.subscription;
+      take(opened.review);
+      for (const event of early.splice(0)) heard(event);
+    } catch (err) {
+      setFailure(why(err));
+    } finally {
+      opening = false;
+      early.length = 0;
+    }
+  }
+  onCleanup(
+    onEvent((event) => {
+      if (event.event !== 'review' && event.event !== 'reviewGone') return;
+      if (opening && subscription === undefined) early.push(event);
+      else heard(event);
+    }),
+  );
+  onCleanup(() => {
+    closed = true;
+    if (subscription) void closeReview(subscription).catch(() => {});
+  });
+  /**
+   * Waits until the pull request shows what was just written, as dova tells of it. False if it
+   * hasn't after a while.
+   */
+  const arrived = (shows: (review: Review) => boolean) =>
+    new Promise<boolean>((done) => {
+      const timer = setTimeout(() => {
+        waiters.delete(check);
+        done(false);
+      }, 30_000);
+      const check = () => {
+        if (!data.review || !shows(data.review)) return;
+        clearTimeout(timer);
+        waiters.delete(check);
+        done(true);
+      };
+      waiters.add(check);
+    });
 
   // The pull request comes with the names of its files. What changed in them is asked for
   // after it is on screen: at once for a file you open, and for the rest some at a time while
-  // this tab is the one shown.
+  // this tab is the one shown. A push changes the names, and they are asked for again.
   const asking = new Map<string, Promise<void>>();
   const fetchFiles = (paths: string[]) => {
+    const head = data.review?.head;
     const work = loadFiles(dir, pr, paths)
-      .then((files) =>
+      .then((files) => {
+        // Of a push that is not the latest any more.
+        if (data.review?.head !== head) return;
         batch(() => {
           for (const file of files) setData('review', 'files', (known) => known.path === file.path, file);
-        }),
-      )
+        });
+      })
       .finally(() => {
-        for (const path of paths) asking.delete(path);
+        for (const path of paths) if (asking.get(path) === work) asking.delete(path);
       });
     for (const path of paths) asking.set(path, work);
     return work;
   };
   const loadFile = (path: string) => asking.get(path) ?? fetchFiles([path]);
   let filling = false;
-  let closed = false;
-  onCleanup(() => {
-    closed = true;
-  });
-  const fill = async () => {
+  async function fill() {
     if (filling) return;
     filling = true;
     try {
@@ -143,25 +201,13 @@ function Page(props: { tab: TabId; codespace: string; dir: string; pr: number })
         await fetchFiles(rest.slice(0, FILES_AT_ONCE).map((file) => file.path));
       }
     } catch {
-      // The next time the pull request is asked about, the rest is asked for again.
+      // The next change to the pull request, or showing its tab again, asks for the rest.
     } finally {
       filling = false;
     }
-  };
+  }
   createEffect(() => active() === props.tab && void fill());
-  const [runs, { refetch: recheck }] = createResource(() => checks(dir, pr));
-  createEffect(on(changed, () => void load()));
-  onMount(() => {
-    // Asked again every minute while its tab is the one shown. wbd asks Azure DevOps only for
-    // what can have changed since: the pull request, its threads, its policies and its runs.
-    const timer = setInterval(() => {
-      if (document.hidden || active() !== props.tab) return;
-      void load();
-      void recheck();
-    }, 60_000);
-    onCleanup(() => clearInterval(timer));
-  });
-
+  void load();
   const [shown, setShown] = createSignal<Shown>({ kind: 'overview' });
   const [about, setAbout] = createSignal<About>();
   const [opened, setOpened] = createStore<Record<string, boolean>>({});
@@ -187,7 +233,7 @@ function Page(props: { tab: TabId; codespace: string; dir: string; pr: number })
   // With a clone of the repo here, the folder is a checkout of the pull request. It is made while
   // you read, so the agent has all the code by the time you ask. A failure shows when you ask.
   createEffect(() => {
-    if (place.latest?.checkout) prepare().catch(() => {});
+    if (place.latest?.checkout && data.review) prepare().catch(() => {});
   });
   const talker = createTalker(() => prepare());
   // With no clone the agent reads only what the pull request changes. A thorough review clones
@@ -305,7 +351,7 @@ function Page(props: { tab: TabId; codespace: string; dir: string; pr: number })
     setOpened,
     showFile,
     openTicket: (id) => open(`wi:${props.codespace}:${id}`),
-    reload: load,
+    arrived,
     loadFile,
   });
 
@@ -398,9 +444,8 @@ function Page(props: { tab: TabId; codespace: string; dir: string; pr: number })
                 <h1>{review().pr.title}</h1>
                 <span class="pr-meta">
                   <span class="pr-id">#{review().pr.id}</span> ·{' '}
-                  <span data-status={stateOf(review())}>{stateOf(review())}</span> ·{' '}
-                  {review().mine ? 'you' : review().author} · {review().pr.sourceBranch} into{' '}
-                  {review().pr.targetBranch}
+                  <span data-status={stateOf(review())}>{stateOf(review())}</span> · {review().author} ·{' '}
+                  {review().pr.sourceBranch} into {review().pr.targetBranch}
                   <Show when={review().merge === 'conflicts'}>
                     <span class="note-failed"> · conflicts with {review().pr.targetBranch}</span>
                   </Show>
@@ -461,15 +506,10 @@ function Page(props: { tab: TabId; codespace: string; dir: string; pr: number })
 
               <section class="pr-middle" aria-label="What you are reading">
                 <Show when={shown().kind === 'overview'}>
-                  <Overview p={p} onChecks={() => setShown({ kind: 'checks' })} />
+                  <Overview p={p} />
                 </Show>
                 <Show when={shown().kind === 'checks'}>
-                  <Checks
-                    p={p}
-                    runs={runs.latest}
-                    onChanged={() => void recheck()}
-                    shown={() => active() === props.tab}
-                  />
+                  <Checks p={p} runs={runs.latest} onChanged={() => void recheck()} />
                 </Show>
                 <Show when={shownFile()?.path} keyed>
                   {(path) => <Diff p={p} path={path} at={shownFile()?.at} />}
@@ -688,7 +728,7 @@ function Soft(props: {
   );
 }
 
-/** The two decisions: your vote, and what becomes of the pull request. */
+/** The two decisions: your vote, and what becomes of the pull request. Azure DevOps says who may do which. */
 function Decide(props: { review: Review; dir: string; pr: number }) {
   const voting = createAction((value: number) => vote(props.dir, props.pr, value));
   const setting = createAction((to: PullTo) => setPull(props.dir, props.pr, to));
@@ -697,28 +737,23 @@ function Decide(props: { review: Review; dir: string; pr: number }) {
   const live = () => review().pr.status === 'active';
   const [sure, setSure] = createSignal(false);
 
-  const voteTone = () =>
-    mine() === 0 && review().mine ? 'quiet' : mine() === 0 ? 'ok' : voteWord(mine()).tone;
   const votes = (): Choice[] => [
     { label: 'Approve with suggestions', tone: 'ok', run: () => voting.run(5) },
     { label: 'Wait for the author', tone: 'working', run: () => voting.run(-5) },
     { label: 'Reject', tone: 'failed', run: () => voting.run(-10) },
   ];
-
-  const complete: Choice = {
-    label: 'Complete',
+  const auto: Choice = {
+    label: 'Auto-complete',
     tone: 'accent',
-    sure: true,
-    run: () => setting.run('complete'),
+    run: () => setting.run('autoComplete'),
   };
-  const auto = (): Choice =>
-    review().autoComplete
-      ? { label: 'Cancel auto-complete', tone: 'accent', run: () => setting.run('cancelAutoComplete') }
-      : { label: 'Auto-complete', tone: 'accent', run: () => setting.run('autoComplete') };
+  const noAuto: Choice = {
+    label: 'Cancel auto-complete',
+    tone: 'accent',
+    run: () => setting.run('cancelAutoComplete'),
+  };
   const toDraft: Choice = { label: 'Draft', tone: 'faint', run: () => setting.run('draft') };
   const abandon: Choice = { label: 'Abandon', tone: 'failed', sure: true, run: () => setting.run('abandon') };
-  /** Only whoever opened it puts it in draft or abandons it. */
-  const own = (choices: Choice[]) => (review().mine ? choices : []);
 
   return (
     <>
@@ -728,7 +763,7 @@ function Decide(props: { review: Review; dir: string; pr: number }) {
       <Show when={live()}>
         <Soft
           label={voteWord(mine()).word}
-          tone={voteTone()}
+          tone={mine() === 0 ? 'ok' : voteWord(mine()).tone}
           weight={mine() >= 10 ? 'solid' : mine() === 0 ? 'soft' : 'strong'}
           title={mine() === 0 ? undefined : 'Click to take your vote back'}
           more="Other votes"
@@ -738,47 +773,27 @@ function Decide(props: { review: Review; dir: string; pr: number }) {
         />
       </Show>
       <Show when={live() && !review().pr.isDraft}>
-        <Show
-          when={review().ready}
-          fallback={
-            <Soft
-              label={review().autoComplete ? 'Auto-complete on' : 'Auto-complete'}
-              tone={review().mine ? 'accent' : 'quiet'}
-              weight={review().autoComplete ? 'strong' : 'soft'}
-              title={
-                review().autoComplete
-                  ? 'It completes when its policies are met. Click to cancel.'
-                  : 'Completes it when its policies are met'
-              }
-              more="More"
-              busy={setting.busy()}
-              choices={[complete, ...own([toDraft, abandon])]}
-              onMain={() => void setting.run(review().autoComplete ? 'cancelAutoComplete' : 'autoComplete')}
-            />
-          }
-        >
-          <Soft
-            label={sure() ? 'Sure?' : 'Complete'}
-            tone={sure() ? 'failed' : review().mine ? 'accent' : 'quiet'}
-            weight={sure() ? 'strong' : review().mine ? 'solid' : 'soft'}
-            title={`Squash into ${review().pr.targetBranch}, delete the branch, close the tickets`}
-            more="More"
-            busy={setting.busy()}
-            choices={[auto(), ...own([toDraft, abandon])]}
-            onMain={() => {
-              // What can't be undone is clicked twice.
-              if (!sure()) {
-                setSure(true);
-                setTimeout(() => setSure(false), 4000);
-                return;
-              }
-              setSure(false);
-              void setting.run('complete');
-            }}
-          />
-        </Show>
+        <Soft
+          label={sure() ? 'Sure?' : 'Complete'}
+          tone={sure() ? 'failed' : 'accent'}
+          weight={sure() ? 'strong' : 'solid'}
+          title={`Squash into ${review().pr.targetBranch}, delete the branch, close the tickets`}
+          more="More"
+          busy={setting.busy()}
+          choices={[auto, noAuto, toDraft, abandon]}
+          onMain={() => {
+            // What can't be undone is clicked twice.
+            if (!sure()) {
+              setSure(true);
+              setTimeout(() => setSure(false), 4000);
+              return;
+            }
+            setSure(false);
+            void setting.run('complete');
+          }}
+        />
       </Show>
-      <Show when={live() && review().pr.isDraft && review().mine}>
+      <Show when={live() && review().pr.isDraft}>
         <Soft
           label="Ready"
           tone="accent"
@@ -789,7 +804,7 @@ function Decide(props: { review: Review; dir: string; pr: number }) {
           onMain={() => void setting.run('ready')}
         />
       </Show>
-      <Show when={review().pr.status === 'abandoned' && review().mine}>
+      <Show when={review().pr.status === 'abandoned'}>
         <Soft
           label="Reactivate"
           tone="accent"

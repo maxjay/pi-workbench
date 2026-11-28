@@ -1,5 +1,6 @@
 //! A pull request as you review it: who voted, what was said and where,
-//! which files changed and how, and the runs that checked it.
+//! which files changed and how, and the runs that checked it. It is made from
+//! dova's live view of the pull request, and made again each time that changes.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -17,14 +18,6 @@ pub struct Review {
     pub description: String,
     /// Whether it can merge, as Azure DevOps says: `succeeded`, `conflicts`, `queued`.
     pub merge: Option<String>,
-    /// It completes by itself once its checks pass.
-    pub auto_complete: bool,
-    /// Every policy on it is met, the optional ones too. There is nothing left to wait for.
-    pub ready: bool,
-    /// You opened it.
-    pub mine: bool,
-    /// What Azure DevOps checks before it lets the pull request complete.
-    pub policies: Vec<Policy>,
     pub reviewers: Vec<Reviewer>,
     /// Your own vote. See [`Reviewer::vote`].
     pub vote: i8,
@@ -36,19 +29,6 @@ pub struct Review {
     pub base: String,
     /// The branch's last commit. The diff ends here.
     pub head: String,
-}
-
-/// One thing Azure DevOps checks before a pull request can complete.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct Policy {
-    /// What it checks, in Azure DevOps' own words: `Build`, `Minimum number of reviewers`.
-    pub name: String,
-    /// `approved`, `rejected`, `running`, `queued`, `notApplicable`, `broken`.
-    pub status: String,
-    /// It must be met. One that is not blocking is advice.
-    pub blocking: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]

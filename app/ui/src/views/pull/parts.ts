@@ -32,8 +32,8 @@ export interface Pull extends Host {
   showFile: (path: string, line?: number) => void;
   /** Opens a ticket in a tab of its own. */
   openTicket: (id: number) => void;
-  /** Asks Azure DevOps for the pull request again, and waits for it. */
-  reload: () => Promise<void>;
+  /** Waits until the pull request shows what was just written. False if it hasn't after a while. */
+  arrived: (shows: (review: Review) => boolean) => Promise<boolean>;
   /** Asks for what changed in a file, and waits for it. */
   loadFile: (path: string) => Promise<void>;
 }

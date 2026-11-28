@@ -4,6 +4,10 @@
 //! every codespace, and dova reads the org, project and repo from that
 //! folder's git remote. A call can name an organization in place of a folder,
 //! as `@name`: what is asked of a whole organization needs no clone.
+//!
+//! What dova says unasked, such as a change to a pull request it keeps live, goes to
+//! whoever [`Dova::hear`]s it. When dova stops, that is said too, as `dova.ended`: what it
+//! kept live went with it.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -14,7 +18,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, Command};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::error::Error;
 use crate::log::{self, LogKind};
@@ -22,10 +26,13 @@ use crate::log::{self, LogKind};
 /// A call that takes longer than this is given up on. dova makes several
 /// requests to Azure DevOps for some of them.
 const PATIENCE: Duration = Duration::from_secs(45);
+/// Opening a live view reads all of it, its pictures too, and joins Azure DevOps' updates.
+const OPENING: Duration = Duration::from_secs(120);
 
 type Waiting = Mutex<HashMap<u64, oneshot::Sender<Result<Value, Error>>>>;
 /// What is being read now, each with whoever else asked for the same while it was.
 type Asking = Mutex<HashMap<String, Vec<oneshot::Sender<Result<Value, Error>>>>>;
+type Notes = Arc<Mutex<Option<mpsc::UnboundedSender<Value>>>>;
 
 #[derive(Default)]
 pub struct Dova {
@@ -36,9 +43,16 @@ pub struct Dova {
     /// The reads on their way. The same read asked again meanwhile waits for the one answer.
     asking: Asking,
     next: AtomicU64,
+    /// Where what dova says unasked goes.
+    notes: Notes,
 }
 
 impl Dova {
+    /// Sends what dova says unasked to `to`, from now on.
+    pub fn hear(&self, to: mpsc::UnboundedSender<Value>) {
+        *self.notes.lock().expect("not poisoned") = Some(to);
+    }
+
     /// Asks dova one thing about the folder `cwd`, or about the organization `@name`.
     pub async fn call(&self, method: &str, cwd: &str, mut params: Value) -> Result<Value, Error> {
         match cwd.strip_prefix('@') {
@@ -110,7 +124,12 @@ impl Dova {
             self.waiting.lock().expect("not poisoned").remove(&id);
             return Err(err);
         }
-        match tokio::time::timeout(PATIENCE, answered).await {
+        let patience = if method.ends_with(".open") {
+            OPENING
+        } else {
+            PATIENCE
+        };
+        match tokio::time::timeout(patience, answered).await {
             Ok(Ok(result)) => result,
             // The sender went without answering: dova stopped.
             Ok(Err(_)) => Err(Error::Dova("dova stopped before it answered".into())),
@@ -118,7 +137,7 @@ impl Dova {
                 self.waiting.lock().expect("not poisoned").remove(&id);
                 Err(Error::Dova(format!(
                     "dova took too long to answer {method}: more than {} s",
-                    PATIENCE.as_secs()
+                    patience.as_secs()
                 )))
             }
         }
@@ -167,7 +186,12 @@ impl Dova {
                 }
             }
         });
-        let (waiting, gone) = (self.waiting.clone(), self.stdin.clone());
+        let (waiting, gone, notes) = (self.waiting.clone(), self.stdin.clone(), self.notes.clone());
+        let note = move |note: Value| {
+            if let Some(to) = notes.lock().expect("not poisoned").as_ref() {
+                let _ = to.send(note);
+            }
+        };
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -175,10 +199,27 @@ impl Dova {
                     continue;
                 };
                 let Some(id) = reply["id"].as_u64() else {
+                    if reply["method"].is_string() {
+                        note(reply);
+                    }
                     continue;
                 };
-                if let Some(answer) = waiting.lock().expect("not poisoned").remove(&id) {
-                    let _ = answer.send(read(reply));
+                let answer = waiting.lock().expect("not poisoned").remove(&id);
+                match answer {
+                    Some(answer) => {
+                        let _ = answer.send(read(reply));
+                    }
+                    // A live view opened for a call that was given up on: nobody would close it.
+                    None => {
+                        if let Some(subscription) = reply["result"]["subscription"].as_str() {
+                            let close = json!({ "jsonrpc": "2.0", "method": "pr.close",
+                                "params": { "subscription": subscription } });
+                            if let Some(pipe) = gone.lock().await.as_mut() {
+                                let _ = pipe.write_all(format!("{close}\n").as_bytes()).await;
+                                let _ = pipe.flush().await;
+                            }
+                        }
+                    }
                 }
             }
             let ended = match child.wait().await {
@@ -189,6 +230,7 @@ impl Dova {
             // Nobody waiting will be answered now.
             waiting.lock().expect("not poisoned").clear();
             *gone.lock().await = None;
+            note(json!({ "method": "dova.ended" }));
         });
         Ok(stdin)
     }

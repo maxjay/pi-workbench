@@ -11,20 +11,22 @@ import type { Place } from '../protocol/Place';
 import type { PullTo } from '../protocol/PullTo';
 import { refreshPulls, refreshReview } from './pulls';
 
-/** Counts what was written to a pull request from here, so its tab knows to ask again. */
-const [changed, setChanged] = createSignal(0);
-
-export { changed };
-
-// Home's lists are asked again too: a vote, or a pull request that ended, shows there.
+// What is written to a pull request reaches its tab by itself: dova keeps it up to date.
+// Home's lists are asked again: a vote, or a pull request that ended, shows there.
 function wrote() {
-  setChanged(changed() + 1);
   void refreshPulls();
   void refreshReview();
 }
 
+/**
+ * Opens a pull request. It is kept up to date from then on: each change comes as a `review` event
+ * with the same subscription, until `closeReview`.
+ */
 export const openReview = (dir: string, pr: number) =>
   ask({ method: 'pull.open', params: { dir, pr } }, 'review');
+
+export const closeReview = (subscription: string) =>
+  ask({ method: 'pull.close', params: { subscription } }, 'done');
 
 /** What changed in some of a pull request's files. */
 export const loadFiles = async (dir: string, pr: number, paths: string[]) =>
@@ -67,8 +69,8 @@ export async function vote(dir: string, pr: number, value: number) {
 export async function setPull(dir: string, pr: number, to: PullTo) {
   await ask({ method: 'pull.set', params: { dir, pr, to } }, 'done');
   wrote();
-  // Azure DevOps takes a moment to complete one: asked again once it has. The checkout of one
-  // that ended is removed then.
+  // Azure DevOps takes a moment to complete one: Home asks again once it has. The checkout of
+  // one that ended is removed then.
   setTimeout(() => {
     wrote();
     if (to === 'complete' || to === 'abandon') void ask({ method: 'pulls.sweep' }, 'done').catch(() => {});

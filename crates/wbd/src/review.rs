@@ -1,18 +1,16 @@
-//! Reviewing a pull request. All of it comes through dova. What is read of
-//! a pull request is asked of Azure DevOps with `dova api`, any REST call,
-//! signed in: each thing once, and what does not change between two reads is
-//! kept. What changed in a file, and writing a comment or a description, are
-//! dova's own commands.
+//! Reviewing a pull request: what is done to it, and the agent's folder for it. All of it
+//! goes through dova. The pull request itself is kept up to date by dova's live view, in
+//! `live`. What is read here is read when it is asked for, and nothing of it is kept but
+//! where a pull request is.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use protocol::{
-    ChangedFile, CheckRun, Comment, DiffKind, DiffLine, FileChange, Place, Policy, PullRequest,
-    PullTo, Review, Reviewer, Step, Thread, WorkItemRef,
+    ChangedFile, CheckRun, DiffKind, DiffLine, FileChange, Place, PullTo, Review, Step,
 };
 use serde_json::{Value, json};
 
@@ -34,18 +32,6 @@ const BRIEF: usize = 60_000;
 /// How the name of a pull request's folder ends when it is not a checkout: no clone of the
 /// repo was here to make one from.
 const PLAIN: &str = "-quick";
-/// A pull request's files and work items are asked for again after this long, even when it
-/// was not pushed to.
-const WHOLE: Duration = Duration::from_secs(600);
-/// A pull request that was read to find where it is counts as read now for this long.
-const JUST: Duration = Duration::from_secs(5);
-/// A push's changed files are asked for this many at a time.
-const PAGE: u64 = 2000;
-/// Work items are asked about this many at a time: Azure DevOps takes no more.
-const ITEMS: usize = 200;
-/// What was read this lately is used again where the agent's folder is made and the agent is
-/// told about the pull request, in place of reading it once more.
-const FRESH: Duration = Duration::from_secs(60);
 /// git gets this long to fetch a pull request's commits.
 const FETCH: Duration = Duration::from_secs(60);
 
@@ -55,18 +41,10 @@ pub struct Reviews {
     me: Mutex<HashMap<String, String>>,
     /// The organization each folder that was asked from is cloned from, as its place.
     orgs: Mutex<HashMap<String, String>>,
-    /// Each pull request as Azure DevOps gave it when it was looked for, until it is read.
-    seen: Mutex<HashMap<(String, u64), (Instant, Value)>>,
     /// What Azure DevOps said each pull request is in, by the place asked from and number.
     known: Mutex<HashMap<(String, u64), Known>>,
     /// The project of each pipeline run that was listed, by the run's id.
     runs: Mutex<HashMap<u64, String>>,
-    /// Each pull request as it was last read, with the parts that are not asked for each time.
-    held: Mutex<HashMap<(String, u64), Held>>,
-    /// Each pull request's pipeline runs as they were last listed, and when.
-    checked: Mutex<HashMap<(String, u64), Checked>>,
-    /// What changed in each pull request's files, as far as it was asked for.
-    diffs: Mutex<HashMap<(String, u64), Kept>>,
     /// The checkouts that were kept at the last sweep though their pull request ended.
     left: Mutex<Vec<String>>,
 }
@@ -90,37 +68,6 @@ struct Known {
     ssh: Option<String>,
     /// The branch it merges from, as a ref. It is the same for as long as the pull request is.
     source: String,
-}
-
-/// A pull request's pipeline runs, and when they were listed.
-type Checked = (Instant, Vec<CheckRun>);
-
-/// A pull request as it was last read.
-struct Held {
-    lasting: Lasting,
-    /// Its description as it was written, with no picture put in place.
-    written: String,
-    /// What was made of it all, and when.
-    review: Review,
-    read: Instant,
-}
-
-/// What is kept of a pull request from one read to the next. What changes while it is open
-/// is asked each time: itself, its threads, its policies. Its files change only when it is
-/// pushed to or aimed at another branch, which `mark` holds, so they are kept until then.
-#[derive(Clone)]
-struct Lasting {
-    /// When the files and the work items were asked for.
-    asked: Instant,
-    mark: String,
-    /// Its latest push, by its number.
-    push: u64,
-    /// What that push changes: the commits it is between and its files' names, as dova's
-    /// diff has them.
-    diff: Value,
-    work_items: Vec<WorkItemRef>,
-    /// Each text that shows a picture, with the picture where its address was.
-    pictured: HashMap<String, String>,
 }
 
 impl Known {
@@ -164,214 +111,7 @@ fn keep_checkouts(own: &Path, list: &[Checkout]) {
     }
 }
 
-/// The files of a pull request that were asked for, each as dova gave it, by its path. They
-/// are of one push: after another, none of them is kept.
-#[derive(Default)]
-struct Kept {
-    base: Value,
-    head: Value,
-    files: HashMap<String, Value>,
-}
-
-impl Kept {
-    /// Keeps nothing of another push than the one dova now answers about.
-    fn of(&mut self, diff: &Value) {
-        if self.head != diff["head"] || self.base != diff["base"] {
-            *self = Kept {
-                base: diff["base"].clone(),
-                head: diff["head"].clone(),
-                files: HashMap::new(),
-            };
-        }
-    }
-}
-
 impl Reviews {
-    /// A pull request to review.
-    pub async fn open(&self, dova: &Dova, dir: &str, pr: u64) -> Result<Review, Error> {
-        let known = self.known(dova, dir, pr).await?;
-        let at = &known.at;
-        let key = (dir.to_string(), pr);
-        let before = {
-            let held = self.held.lock().expect("not poisoned");
-            held.get(&key).map(|held| held.lasting.clone())
-        };
-        // What changes while a pull request is open is asked each time: itself, its threads
-        // and its policies. Three requests. The policies are asked for by the project's own
-        // id, and not being able to ask counts as not met. The threads are asked for as they
-        // are after its latest push, so the first time they wait until that is known.
-        let evaluations = format!(
-            "/{0}/_apis/policy/evaluations?artifactId=vstfs:///CodeReview/CodeReviewId/{0}/{pr}&api-version=7.1-preview.1",
-            known.project_id
-        );
-        let placed = before.as_ref().map(|kept| kept.push);
-        let (raw, policies, me, threads) = tokio::join!(
-            self.raw(dova, dir, pr),
-            get(dova, dir, evaluations),
-            self.me(dova, dir),
-            async {
-                match placed {
-                    Some(push) => Some(get(dova, dir, threads_of(at, push)).await),
-                    None => None,
-                }
-            },
-        );
-        let (raw, me, mut threads) = (raw?, me?, threads);
-
-        // Its pushes, its files and its work items are asked for only when it was pushed to
-        // or aimed at another branch, or they are old.
-        let mark = mark(&raw);
-        let same = before
-            .as_ref()
-            .filter(|kept| kept.mark == mark && kept.asked.elapsed() < WHOLE);
-        let (asked, push, diff, work_items) = match same {
-            Some(kept) => (
-                kept.asked,
-                kept.push,
-                kept.diff.clone(),
-                kept.work_items.clone(),
-            ),
-            None => {
-                let pushed = async {
-                    let pushes = format!("{at}/iterations?api-version=7.1");
-                    let (push, mut diff) =
-                        latest(&get(dova, dir, pushes).await?).ok_or_else(|| {
-                            Error::Dova(format!("pull request {pr} has nothing pushed to it"))
-                        })?;
-                    // Threads that were placed for an earlier push are asked for again.
-                    let moved = async {
-                        match placed == Some(push) {
-                            true => None,
-                            false => Some(get(dova, dir, threads_of(at, push)).await),
-                        }
-                    };
-                    let (files, moved) = tokio::join!(changes(dova, dir, at, push), moved);
-                    diff["files"] = files?;
-                    Ok::<_, Error>((push, diff, moved))
-                };
-                let (pushed, items) = tokio::join!(pushed, work_items(dova, dir, at));
-                let (push, diff, moved) = pushed?;
-                threads = moved.or(threads);
-                (Instant::now(), push, diff, items?)
-            }
-        };
-        let Some(threads) = threads else {
-            return Err(Error::Dova(format!(
-                "pull request {pr}'s threads were not asked for"
-            )));
-        };
-        let threads = threads?;
-
-        // A text that shows a picture is asked for with the picture once, and kept with it:
-        // each picture is a request of its own.
-        let written = text(&raw["description"]);
-        let kept = before.map(|kept| kept.pictured).unwrap_or_default();
-        let lacks = |text: &str| pictured(text) && !kept.contains_key(text);
-        let said = words(&threads);
-        let (described, spoken) = tokio::join!(
-            async {
-                match lacks(&written) {
-                    true => get_pictured(dova, dir, format!("{at}?api-version=7.1"))
-                        .await
-                        .ok(),
-                    false => None,
-                }
-            },
-            async {
-                match said.values().any(|text| lacks(text)) {
-                    true => get_pictured(dova, dir, threads_of(at, push)).await.ok(),
-                    false => None,
-                }
-            },
-        );
-        let spoken = spoken.as_ref().map(words);
-        let mut shown: HashMap<String, String> = HashMap::new();
-        if pictured(&written) {
-            let with = described.map(|raw| text(&raw["description"]));
-            if let Some(with) = with.or_else(|| kept.get(&written).cloned()) {
-                shown.insert(written.clone(), with);
-            }
-        }
-        for (ids, plain) in said.iter().filter(|(_, plain)| pictured(plain)) {
-            let with = spoken.as_ref().and_then(|spoken| spoken.get(ids));
-            let with = with.map(|with| with.to_string());
-            if let Some(with) = with.or_else(|| kept.get(*plain).cloned()) {
-                shown.insert(plain.to_string(), with);
-            }
-        }
-
-        let changed: HashSet<&str> = diff["files"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|file| file["path"].as_str())
-            .collect();
-        let reviewers = raw["reviewers"].as_array().into_iter().flatten();
-        let vote = reviewers
-            .clone()
-            .find(|reviewer| reviewer["id"].as_str() == Some(me.as_str()))
-            .map_or(0, vote_of);
-        let branch = |name: &str| {
-            text(&raw[name])
-                .trim_start_matches("refs/heads/")
-                .to_string()
-        };
-        let review = Review {
-            pr: PullRequest {
-                id: pr,
-                title: text(&raw["title"]),
-                status: raw["status"].as_str().unwrap_or("unknown").to_string(),
-                is_draft: raw["isDraft"].as_bool() == Some(true),
-                source_branch: branch("sourceRefName"),
-                target_branch: branch("targetRefName"),
-                project: known.project.clone(),
-                repo: known.repo.clone(),
-                url: known.link.clone().unwrap_or_default(),
-            },
-            author: text(&raw["createdBy"]["displayName"]),
-            description: shown.get(&written).cloned().unwrap_or(written.clone()),
-            merge: raw["mergeStatus"].as_str().map(str::to_string),
-            auto_complete: raw["autoCompleteSetBy"]["id"].is_string(),
-            ready: policies.as_ref().is_ok_and(met),
-            mine: raw["createdBy"]["id"].as_str() == Some(me.as_str()),
-            policies: policies.as_ref().map(listed).unwrap_or_default(),
-            reviewers: reviewers
-                .map(|reviewer| Reviewer {
-                    name: text(&reviewer["displayName"]),
-                    vote: vote_of(reviewer),
-                    required: reviewer["isRequired"].as_bool() == Some(true),
-                })
-                .collect(),
-            vote,
-            work_items: work_items.clone(),
-            threads: threads["value"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|raw| thread(raw, &changed, &shown))
-                .collect(),
-            files: self.listed(dir, pr, &diff),
-            base: text(&diff["base"]),
-            head: text(&diff["head"]),
-        };
-        let lasting = Lasting {
-            asked,
-            mark,
-            push,
-            diff,
-            work_items,
-            pictured: shown,
-        };
-        let held = Held {
-            lasting,
-            written,
-            review: review.clone(),
-            read: Instant::now(),
-        };
-        self.held.lock().expect("not poisoned").insert(key, held);
-        Ok(review)
-    }
-
     pub async fn vote(&self, dova: &Dova, dir: &str, pr: u64, vote: i8) -> Result<(), Error> {
         let (at, me) = (self.at(dova, dir, pr).await?, self.me(dova, dir).await?);
         let path = format!("{at}/reviewers/{me}?api-version=7.1");
@@ -427,10 +167,6 @@ impl Reviews {
             projects.insert(run.id, known.project_id.clone());
         }
         drop(projects);
-        self.checked
-            .lock()
-            .expect("not poisoned")
-            .insert((dir.to_string(), pr), (Instant::now(), runs.clone()));
         Ok(runs)
     }
 
@@ -438,35 +174,6 @@ impl Reviews {
     async fn named(&self, dova: &Dova, dir: &str, pr: u64) -> Result<(String, String), Error> {
         let known = self.known(dova, dir, pr).await?;
         Ok((known.project, known.repo))
-    }
-
-    /// A pull request as it was read a moment ago, or read now.
-    async fn reviewed(&self, dova: &Dova, dir: &str, pr: u64) -> Result<Review, Error> {
-        let key = (dir.to_string(), pr);
-        let review = {
-            let held = self.held.lock().expect("not poisoned");
-            let lately = held.get(&key).filter(|held| held.read.elapsed() < FRESH);
-            lately.map(|held| held.review.clone())
-        };
-        match review {
-            Some(review) => Ok(review),
-            None => self.open(dova, dir, pr).await,
-        }
-    }
-
-    /// A pull request's pipeline runs as they were listed a moment ago, or listed now. None
-    /// when they can't be listed.
-    async fn checked(&self, dova: &Dova, dir: &str, pr: u64) -> Vec<CheckRun> {
-        let key = (dir.to_string(), pr);
-        let runs = {
-            let checked = self.checked.lock().expect("not poisoned");
-            let lately = checked.get(&key).filter(|(when, _)| when.elapsed() < FRESH);
-            lately.map(|(_, runs)| runs.clone())
-        };
-        match runs {
-            Some(runs) => runs,
-            None => self.checks(dova, dir, pr).await.unwrap_or_default(),
-        }
     }
 
     /// What dova is given to name a pull request: its address, which says where it is. Its
@@ -546,6 +253,7 @@ impl Reviews {
     /// that repo's, or else the repo's clone in your repos folder. Without one, `clone_it`
     /// clones the repo into `repos` first. Otherwise the folder holds nothing, and the agent
     /// reads what the pull request changes through dova.
+    #[allow(clippy::too_many_arguments)]
     pub async fn session(
         &self,
         dova: &Dova,
@@ -553,9 +261,9 @@ impl Reviews {
         repos: &Path,
         dir: &str,
         pr: u64,
+        review: &Review,
         clone_it: bool,
     ) -> Result<(String, String), Error> {
-        let review = self.reviewed(dova, dir, pr).await?;
         let known = self.known(dova, dir, pr).await?;
         let mut clone = clone_of(dir, &known.project, &known.repo, at.found).await;
         if clone.is_none() && clone_it {
@@ -584,11 +292,11 @@ impl Reviews {
             list.push(made);
             keep_checkouts(at.own, &list);
         }
-        let runs = self.checked(dova, dir, pr).await;
+        let runs = self.checks(dova, dir, pr).await.unwrap_or_default();
         let link = clone.is_none().then(|| known.link(pr));
         Ok((
             own.display().to_string(),
-            brief(&review, &runs, link.as_deref()),
+            brief(review, &runs, link.as_deref()),
         ))
     }
 
@@ -687,39 +395,13 @@ impl Reviews {
     }
 
     /// A pull request's description as it was written: with its pictures put in place, it
-    /// could not be written back. What was read a moment ago is used.
+    /// could not be written back.
     pub async fn description(&self, dova: &Dova, dir: &str, pr: u64) -> Result<String, Error> {
-        let lately = {
-            let held = self.held.lock().expect("not poisoned");
-            let lately = held
-                .get(&(dir.to_string(), pr))
-                .filter(|held| held.read.elapsed() < FRESH);
-            lately.map(|held| held.written.clone())
-        };
-        match lately {
-            Some(written) => Ok(written),
-            None => Ok(text(&self.raw(dova, dir, pr).await?["description"])),
-        }
+        let path = format!("/_apis/git/pullrequests/{pr}?api-version=7.1");
+        Ok(text(&get(dova, dir, path).await?["description"]))
     }
 
-    /// A pull request's files, from dova's list of their names. The ones that were asked
-    /// for since its last push come with what changed in them.
-    fn listed(&self, dir: &str, pr: u64, names: &Value) -> Vec<ChangedFile> {
-        let mut diffs = self.diffs.lock().expect("not poisoned");
-        let kept = diffs.entry((dir.to_string(), pr)).or_default();
-        kept.of(names);
-        let head = text(&names["head"]);
-        let files = names["files"].as_array().into_iter().flatten();
-        files
-            .map(|named| match kept.files.get(&text(&named["path"])) {
-                Some(file) => changed(file, &head, true),
-                None => changed(named, &head, false),
-            })
-            .collect()
-    }
-
-    /// What changed in some of a pull request's files: one call to dova for them all. It is
-    /// kept, so the pull request comes with it from then on, until its next push.
+    /// What changed in some of a pull request's files: one call to dova for them all.
     pub async fn files(
         &self,
         dova: &Dova,
@@ -729,25 +411,10 @@ impl Reviews {
     ) -> Result<Vec<ChangedFile>, Error> {
         let named: Vec<String> = paths.iter().map(|path| format!("/{path}")).collect();
         let asked = json!({ "pr": self.handle(dova, dir, pr).await, "files": named });
-        let mut diff = dova.call("pr.diff", dir, asked).await?;
+        let diff = dova.call("pr.diff", dir, asked).await?;
         let head = text(&diff["head"]);
-        let mut diffs = self.diffs.lock().expect("not poisoned");
-        let kept = diffs.entry((dir.to_string(), pr)).or_default();
-        kept.of(&diff);
-        let files = diff["files"].as_array_mut().into_iter().flatten();
-        Ok(files
-            .map(|file| {
-                // Asked for by name, a file comes with its whole text before and after. Only
-                // its changes are kept.
-                if let Some(file) = file.as_object_mut() {
-                    file.remove("old");
-                    file.remove("new");
-                }
-                let changed = changed(file, &head, true);
-                kept.files.insert(text(&file["path"]), file.take());
-                changed
-            })
-            .collect())
+        let files = diff["files"].as_array().into_iter().flatten();
+        Ok(files.map(|file| changed(file, &head, true)).collect())
     }
 
     /// Where a pull request is in Azure DevOps' REST paths. A pull request
@@ -786,34 +453,8 @@ impl Reviews {
         self.known
             .lock()
             .expect("not poisoned")
-            .insert(key.clone(), known.clone());
-        // It was read whole to find it. Reading it right after uses this.
-        self.seen
-            .lock()
-            .expect("not poisoned")
-            .insert(key, (Instant::now(), raw));
+            .insert(key, known.clone());
         Ok(known)
-    }
-
-    /// A pull request as Azure DevOps has it now: asked of its organization by its number.
-    /// When it was read a moment ago to find where it is, that is used, once.
-    async fn raw(&self, dova: &Dova, dir: &str, pr: u64) -> Result<Value, Error> {
-        let seen = self
-            .seen
-            .lock()
-            .expect("not poisoned")
-            .remove(&(dir.to_string(), pr));
-        match seen {
-            Some((when, raw)) if when.elapsed() < JUST => Ok(raw),
-            _ => {
-                get(
-                    dova,
-                    dir,
-                    format!("/_apis/git/pullrequests/{pr}?api-version=7.1"),
-                )
-                .await
-            }
-        }
     }
 
     /// Who you are to the organization `dir` is in. Asked once for each organization.
@@ -916,122 +557,6 @@ async fn clone_into(repos: &Path, known: &Known, found: &[Found]) -> Result<Path
     Ok(target)
 }
 
-/// What a pull request's files depend on: its last commit and the branch it is aimed at.
-/// While this is as it was, its pushes and its files are not asked for again.
-fn mark(raw: &Value) -> String {
-    format!(
-        "{} {}",
-        raw["lastMergeSourceCommit"]["commitId"], raw["targetRefName"]
-    )
-}
-
-/// Where a pull request's threads are asked for: each as it is after `push`, compared with
-/// the target. Asked plainly, Azure DevOps gives the lines a thread was written on, which
-/// later pushes move or remove.
-fn threads_of(at: &str, push: u64) -> String {
-    format!("{at}/threads?$iteration={push}&$baseIteration=0&api-version=7.1")
-}
-
-/// A pull request's latest push: its number, and the commits its diff is between, named as
-/// dova's diff names them.
-fn latest(pushes: &Value) -> Option<(u64, Value)> {
-    let latest = pushes["value"].as_array()?.last()?;
-    let commit = |name: &str| text(&latest[name]["commitId"]);
-    let between = json!({ "base": commit("commonRefCommit"), "head": commit("sourceRefCommit") });
-    Some((latest["id"].as_u64()?, between))
-}
-
-/// Every file a push of a pull request changes, against where its branch left the target:
-/// its name and how it changed, as dova's diff lists them.
-async fn changes(dova: &Dova, dir: &str, at: &str, push: u64) -> Result<Value, Error> {
-    let (mut files, mut skip) = (Vec::new(), 0);
-    loop {
-        let path = format!(
-            "{at}/iterations/{push}/changes?$compareTo=0&$top={PAGE}&$skip={skip}&api-version=7.1"
-        );
-        let page = get(dova, dir, path).await?;
-        let entries = page["changeEntries"].as_array().into_iter().flatten();
-        files.extend(entries.filter_map(change));
-        match page["nextSkip"].as_u64() {
-            Some(next) if next > skip => skip = next,
-            _ => return Ok(Value::Array(files)),
-        }
-    }
-}
-
-/// One file of a push's changes. None for what is not a file.
-fn change(raw: &Value) -> Option<Value> {
-    let item = &raw["item"];
-    if item["isFolder"] == true || item["gitObjectType"] == "tree" {
-        return None;
-    }
-    let kinds = raw["changeType"].as_str().unwrap_or_default();
-    // Only a file that moved, or went, has its old path spelled out.
-    let (path, moved) = (item["path"].as_str(), raw["originalPath"].as_str());
-    Some(if kinds.contains("delete") {
-        json!({ "path": moved.or(path), "change": "deleted" })
-    } else if kinds.contains("add") {
-        json!({ "path": path, "change": "added" })
-    } else if kinds.contains("rename") {
-        json!({ "path": path, "oldPath": moved.or(path), "change": "renamed" })
-    } else {
-        json!({ "path": path, "change": "edited" })
-    })
-}
-
-/// The work items linked to a pull request, each with its title, type and state. One
-/// request when there are none, two otherwise.
-async fn work_items(dova: &Dova, dir: &str, at: &str) -> Result<Vec<WorkItemRef>, Error> {
-    let linked = get(dova, dir, format!("{at}/workitems?api-version=7.1")).await?;
-    let mut ids: Vec<u64> = Vec::new();
-    for item in linked["value"].as_array().into_iter().flatten() {
-        let id = &item["id"];
-        let id = id.as_u64().or_else(|| id.as_str()?.parse().ok());
-        ids.extend(id.filter(|id| !ids.contains(id)));
-    }
-    let mut items = Vec::new();
-    for some in ids.chunks(ITEMS) {
-        let some: Vec<String> = some.iter().map(u64::to_string).collect();
-        // A path that starts with a slash is asked of the organization, not of a project.
-        let path = format!(
-            "/_apis/wit/workitems?ids={}&fields=System.Title,System.WorkItemType,System.State&errorPolicy=omit&api-version=7.1",
-            some.join(",")
-        );
-        let found = get(dova, dir, path).await?;
-        // One that can't be read comes as nothing in its place.
-        let found = found["value"].as_array().into_iter().flatten();
-        items.extend(found.filter_map(|item| {
-            let field = |name: &str| item["fields"][name].as_str().map(str::to_string);
-            Some(WorkItemRef {
-                id: item["id"].as_u64()?,
-                title: field("System.Title"),
-                kind: field("System.WorkItemType"),
-                state: field("System.State"),
-            })
-        }));
-    }
-    Ok(items)
-}
-
-/// Whether a text may show a picture. Only such a text is asked for with its pictures.
-fn pictured(text: &str) -> bool {
-    text.contains("![") || text.contains("<img")
-}
-
-/// What each comment of some threads says, by its thread's id and its own.
-fn words(threads: &Value) -> HashMap<(u64, u64), &str> {
-    let mut said = HashMap::new();
-    for thread in threads["value"].as_array().into_iter().flatten() {
-        for comment in thread["comments"].as_array().into_iter().flatten() {
-            let ids = (thread["id"].as_u64(), comment["id"].as_u64());
-            if let ((Some(of), Some(id)), Some(text)) = (ids, comment["content"].as_str()) {
-                said.insert((of, id), text);
-            }
-        }
-    }
-    said
-}
-
 /// The clone a pull request's checkout is made from: the folder asked from when it is that
 /// repo's, or else a clone of the repo found in your repos folder.
 async fn clone_of(dir: &str, project: &str, repo: &str, found: &[Found]) -> Option<PathBuf> {
@@ -1131,13 +656,6 @@ async fn get(dova: &Dova, dir: &str, path: String) -> Result<Value, Error> {
     dova.call("api", dir, json!({ "path": path })).await
 }
 
-/// The same, with each picture that a text of the answer shows put where its address was.
-/// Each picture is a request more, so this is asked only for a text that was not seen yet.
-async fn get_pictured(dova: &Dova, dir: &str, path: String) -> Result<Value, Error> {
-    dova.call("api", dir, json!({ "path": path, "inlineImages": true }))
-        .await
-}
-
 async fn send(
     dova: &Dova,
     dir: &str,
@@ -1151,111 +669,6 @@ async fn send(
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
-}
-
-/// Whether every policy on a pull request is met, the optional ones too: left to complete by
-/// itself, it waits for those as well. With no policy, it is.
-fn met(evaluations: &Value) -> bool {
-    let all = evaluations["value"].as_array().into_iter().flatten();
-    all.filter(|policy| policy["configuration"]["isEnabled"].as_bool() != Some(false))
-        .all(|policy| {
-            matches!(
-                policy["status"].as_str(),
-                Some("approved" | "notApplicable")
-            )
-        })
-}
-
-/// The policies on a pull request that are switched on, each with where it stands.
-fn listed(evaluations: &Value) -> Vec<Policy> {
-    let all = evaluations["value"].as_array().into_iter().flatten();
-    all.filter(|policy| policy["configuration"]["isEnabled"].as_bool() != Some(false))
-        .map(|policy| {
-            let rule = &policy["configuration"];
-            // A build policy is known by the name it was given, when it has one.
-            let named = rule["settings"]["displayName"]
-                .as_str()
-                .filter(|name| !name.is_empty());
-            Policy {
-                name: named.map_or_else(|| text(&rule["type"]["displayName"]), str::to_string),
-                status: text(&policy["status"]),
-                blocking: rule["isBlocking"].as_bool() == Some(true),
-            }
-        })
-        .collect()
-}
-
-fn vote_of(reviewer: &Value) -> i8 {
-    reviewer["vote"].as_i64().unwrap_or_default() as i8
-}
-
-/// Where a thread is, from what Azure DevOps says of it when asked as of the latest push.
-/// None for one about the whole pull request. `changed` is the files that push changes.
-fn place(context: &Value, changed: &HashSet<&str>) -> Option<Place> {
-    let file = context["filePath"].as_str()?;
-    // On the pull request's side of the file when it is on both. On neither when it is
-    // about the whole file.
-    let side = ["right", "left"]
-        .into_iter()
-        .find(|side| context[format!("{side}FileStart")]["line"].is_u64());
-    // Line 0 is where Azure DevOps puts a thread whose lines a later push removed.
-    let line = |end: &str| {
-        let line = context[format!("{}File{end}", side?)]["line"].as_u64();
-        line.filter(|line| *line > 0).map(|line| line as u32)
-    };
-    // A thread on a file the pull request does not change, as it is now, is on no line of
-    // it: the file was deleted again, or put back as it was. Azure DevOps keeps such a
-    // thread where it was written.
-    let still = changed.contains(file);
-    let from = line("Start").filter(|_| still);
-    Some(Place {
-        file: file.trim_start_matches('/').to_string(),
-        from,
-        line: from.map(|from| line("End").filter(|last| *last >= from).unwrap_or(from)),
-        old: side == Some("left"),
-        outdated: !still || (side.is_some() && from.is_none()),
-    })
-}
-
-/// A thread people wrote in, placed where it is after the latest push. None for one Azure
-/// DevOps wrote itself, such as "added a reviewer", and for a deleted one. `shown` has the
-/// texts that show a picture, each with the picture in place.
-fn thread(raw: &Value, changed: &HashSet<&str>, shown: &HashMap<String, String>) -> Option<Thread> {
-    if raw["isDeleted"].as_bool() == Some(true) {
-        return None;
-    }
-    let comments: Vec<Comment> = raw["comments"]
-        .as_array()?
-        .iter()
-        .filter(|comment| {
-            comment["isDeleted"].as_bool() != Some(true)
-                && comment["commentType"].as_str() != Some("system")
-        })
-        .map(|comment| {
-            let said = text(&comment["content"]);
-            Comment {
-                id: comment["id"].as_u64().unwrap_or_default(),
-                author: comment["author"]["displayName"]
-                    .as_str()
-                    .map(str::to_string),
-                published_at: comment["publishedDate"].as_str().map(str::to_string),
-                text: shown.get(&said).cloned().unwrap_or(said),
-            }
-        })
-        .collect();
-    if comments.is_empty() {
-        return None;
-    }
-    let id = raw["id"].as_u64()?;
-    // A thread with no status is a plain comment: there is nothing to resolve.
-    let status = raw["status"].as_str().unwrap_or("closed");
-    Some(Thread {
-        id,
-        status: status.to_string(),
-        unresolved: matches!(status, "active" | "pending"),
-        place: place(&raw["threadContext"], changed),
-        comments,
-    })
 }
 
 /// A changed file, from dova's diff. Not `loaded`, it is from the list of names alone.
@@ -1529,7 +942,13 @@ fn brief(review: &Review, runs: &[CheckRun], link: Option<&str>) -> String {
     }
     out += "\n## Changed files\n";
     for file in &review.files {
-        out += &format!("- {} (+{} -{})\n", file.path, file.added, file.removed);
+        let how = match file.change {
+            FileChange::Added => "added",
+            FileChange::Edited => "edited",
+            FileChange::Deleted => "deleted",
+            FileChange::Renamed => "renamed",
+        };
+        out += &format!("- {} ({how})\n", file.path);
     }
     if !review.threads.is_empty() {
         out += "\n## Review threads\n";
@@ -1590,39 +1009,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_comes_by_its_name_alone_until_it_is_asked_for_and_then_until_the_next_push() {
-        let names = |head: &str| {
-            json!({ "base": "b", "head": head, "files": [
-                { "path": "/a.txt", "oldPath": null, "change": "edited" },
-                { "path": "/b.txt", "oldPath": null, "change": "added" },
-            ] })
-        };
-        let reviews = Reviews::default();
-        let listed = reviews.listed("dir", 7, &names("one"));
-        assert_eq!(
-            (listed[1].path.as_str(), listed[1].change, listed[1].loaded),
-            ("b.txt", FileChange::Added, false)
-        );
-        assert!(listed[1].mark.is_empty() && listed[1].lines.is_empty());
-
-        let asked = json!({ "path": "/a.txt", "change": "edited", "added": 1, "removed": 0,
-            "hunks": [{ "lines": [{ "kind": "added", "old": null, "new": 1, "text": "x" }] }] });
-        let mut diffs = reviews.diffs.lock().unwrap();
-        let kept = diffs.get_mut(&("dir".to_string(), 7)).unwrap();
-        kept.files.insert("/a.txt".into(), asked);
-        drop(diffs);
-
-        let listed = reviews.listed("dir", 7, &names("one"));
-        assert_eq!(
-            listed.iter().map(|file| file.loaded).collect::<Vec<_>>(),
-            [true, false]
-        );
-        assert_eq!((listed[0].added, listed[0].lines.len()), (1, 1));
-        let pushed = reviews.listed("dir", 7, &names("two"));
-        assert!(pushed.iter().all(|file| !file.loaded));
-    }
-
-    #[test]
     fn reads_dovas_diff_of_a_file() {
         let file = json!({
             "path": "/src/auth.ts", "oldPath": null, "change": "edited", "binary": false, "added": 2, "removed": 1,
@@ -1669,102 +1055,6 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_threads_people_wrote_and_places_them() {
-        let (changed, shown) = (HashSet::from(["/src/auth.ts"]), HashMap::new());
-        let system = json!({ "id": 19, "comments": [{ "id": 1, "commentType": "system", "content": "added a reviewer" }] });
-        assert_eq!(thread(&system, &changed, &shown), None);
-
-        let on = |file: &str, side: &str, from: u64, to: u64| json!({ "filePath": file, format!("{side}FileStart"): { "line": from, "offset": 1 }, format!("{side}FileEnd"): { "line": to, "offset": 9 } });
-        let mut raw = json!({
-            "id": 4, "status": "active", "threadContext": on("/src/auth.ts", "right", 42, 44),
-            "comments": [{ "id": 1, "commentType": "text", "content": "Why? ![shot](a)", "author": { "displayName": "Sam Lee" }, "publishedDate": "2026-11-14T19:47:13Z" }],
-        });
-        let read = thread(&raw, &changed, &shown).unwrap();
-        assert!(read.unresolved);
-        assert_eq!(
-            read.place,
-            Some(Place {
-                file: "src/auth.ts".into(),
-                from: Some(42),
-                line: Some(44),
-                old: false,
-                outdated: false
-            })
-        );
-        assert_eq!(read.comments[0].author.as_deref(), Some("Sam Lee"));
-        assert_eq!(wherabouts(read.place.as_ref()), "on src/auth.ts:42-44");
-        // A text that was read with its picture is shown with it.
-        let shown = HashMap::from([(
-            "Why? ![shot](a)".to_string(),
-            "Why? ![shot](data:x)".to_string(),
-        )]);
-        let read = thread(&raw, &changed, &shown).unwrap();
-        assert_eq!(read.comments[0].text, "Why? ![shot](data:x)");
-
-        // A later push removed its lines: Azure DevOps puts it on line 0.
-        let gone = place(&on("/src/auth.ts", "left", 0, 0), &changed).unwrap();
-        assert!(gone.old && gone.outdated && gone.line.is_none());
-        // The pull request no longer changes its file.
-        let unchanged = place(&on("/a.rs", "right", 3, 3), &changed).unwrap();
-        assert!(unchanged.outdated && unchanged.from.is_none());
-        // About the whole file, and about the whole pull request.
-        let whole = place(&json!({ "filePath": "/src/auth.ts" }), &changed).unwrap();
-        assert!(!whole.outdated && whole.line.is_none());
-        raw["threadContext"] = Value::Null;
-        assert_eq!(thread(&raw, &changed, &shown).unwrap().place, None);
-    }
-
-    #[test]
-    fn reads_a_push_and_what_it_changes() {
-        let pushes = json!({ "value": [
-            { "id": 1, "commonRefCommit": { "commitId": "a" }, "sourceRefCommit": { "commitId": "b" } },
-            { "id": 2, "commonRefCommit": { "commitId": "a" }, "sourceRefCommit": { "commitId": "c" } },
-        ] });
-        assert_eq!(
-            latest(&pushes),
-            Some((2, json!({ "base": "a", "head": "c" })))
-        );
-        assert_eq!(latest(&json!({ "value": [] })), None);
-
-        let entry = |kind: &str, path: &str, from: Option<&str>| json!({ "changeType": kind, "originalPath": from, "item": { "path": path, "gitObjectType": "blob" } });
-        assert_eq!(
-            change(&json!({ "changeType": "add", "item": { "path": "/src", "isFolder": true } })),
-            None
-        );
-        assert_eq!(
-            change(&entry("add", "/a", None)),
-            Some(json!({ "path": "/a", "change": "added" }))
-        );
-        assert_eq!(
-            change(&entry("edit", "/a", None)),
-            Some(json!({ "path": "/a", "change": "edited" }))
-        );
-        assert_eq!(
-            change(&entry("edit, rename", "/b", Some("/a"))),
-            Some(json!({ "path": "/b", "oldPath": "/a", "change": "renamed" }))
-        );
-        assert_eq!(
-            change(&entry("delete", "/a", None)),
-            Some(json!({ "path": "/a", "change": "deleted" }))
-        );
-
-        let raw = |commit: &str, target: &str| json!({ "lastMergeSourceCommit": { "commitId": commit }, "targetRefName": target, "title": "x" });
-        assert_eq!(
-            mark(&raw("c", "refs/heads/main")),
-            mark(&raw("c", "refs/heads/main"))
-        );
-        assert_ne!(
-            mark(&raw("c", "refs/heads/main")),
-            mark(&raw("d", "refs/heads/main"))
-        );
-        assert_ne!(
-            mark(&raw("c", "refs/heads/main")),
-            mark(&raw("c", "refs/heads/next"))
-        );
-        assert!(pictured("see ![a](b)") && pictured("<img src=x>") && !pictured("plain"));
-    }
-
-    #[test]
     fn reads_a_timeline_as_jobs_and_their_steps() {
         let timeline = json!({ "records": [
             { "id": "t2", "parentId": "j1", "type": "Task", "name": "npm test", "order": 2, "state": "completed", "result": "failed",
@@ -1788,42 +1078,6 @@ mod tests {
         );
         assert_eq!(steps[2].errors, ["exit code 1"]);
         assert_eq!(errors, ["No agent found"]);
-    }
-
-    #[test]
-    fn lists_the_policies_that_are_on() {
-        let evaluations = json!({ "value": [
-            { "configuration": { "isBlocking": true, "isEnabled": true, "type": { "displayName": "Build" }, "settings": { "displayName": "CI" } }, "status": "rejected" },
-            { "configuration": { "isBlocking": false, "isEnabled": true, "type": { "displayName": "Comment requirements" }, "settings": {} }, "status": "approved" },
-            { "configuration": { "isBlocking": true, "isEnabled": false, "type": { "displayName": "Work item linking" } }, "status": "queued" }
-        ] });
-        let policies = listed(&evaluations);
-        assert_eq!(policies.len(), 2);
-        assert_eq!(
-            (
-                policies[0].name.as_str(),
-                policies[0].status.as_str(),
-                policies[0].blocking
-            ),
-            ("CI", "rejected", true)
-        );
-        assert_eq!(
-            (policies[1].name.as_str(), policies[1].blocking),
-            ("Comment requirements", false)
-        );
-    }
-
-    #[test]
-    fn knows_when_the_policies_are_met() {
-        let policy = |enabled: bool, status: &str| json!({ "configuration": { "isBlocking": false, "isEnabled": enabled }, "status": status });
-        assert!(met(&json!({ "value": [] })));
-        assert!(met(
-            &json!({ "value": [policy(true, "approved"), policy(false, "rejected")] })
-        ));
-        assert!(!met(
-            &json!({ "value": [policy(true, "approved"), policy(true, "queued")] })
-        ));
-        assert!(!met(&json!({ "value": [policy(true, "rejected")] })));
     }
 
     #[test]

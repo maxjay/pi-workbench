@@ -128,18 +128,21 @@ export function Said(props: {
     if (props.post) return props.post(words);
     if (props.thread) return reply(pull().dir, pull().pr, props.thread.id, words);
     const [at, talk] = [props.place, props.talk];
+    // The thread it makes is one that wasn't there, with these words, where they were written.
+    const before = new Set(pull().review.threads.map((t) => t.id));
+    const isMade = (t: Thread) =>
+      !before.has(t.id) &&
+      t.comments[0]?.text.trim() === words &&
+      (at ? t.place !== null && samePlace(t.place, at) : t.place === null);
+    const landed = pull().arrived((review) => review.threads.some(isMade));
     await comment(pull().dir, pull().pr, words, at);
-    await pull().reload();
+    await landed;
     if (!talk) return;
-    // What you and the agent said about the lines now belongs to the thread that was made.
-    const made = [...pull().review.threads]
-      .reverse()
-      .find(
-        (t) =>
-          t.comments[0]?.text.trim() === words &&
-          (at ? t.place !== null && samePlace(t.place, at) : t.place === null),
-      );
-    if (!made || talk.said.length === 0) return dropTalk(p().key, talk.id);
+    // What you and the agent said about the lines now belongs to the thread that was made. Until
+    // it shows here, it stays where it is: nothing said is lost.
+    const made = pull().review.threads.find(isMade);
+    if (!made) return;
+    if (talk.said.length === 0) return dropTalk(p().key, talk.id);
     patchTalk(p().key, talk.id, {
       thread: made.id,
       place: undefined,
@@ -222,8 +225,8 @@ export function Said(props: {
               </button>
             }
           >
-            {/* On someone else's pull request, what the agent found can become a comment. */}
-            <Show when={!pull().review.mine && !draft()}>
+            {/* What the agent found can become a comment. */}
+            <Show when={!draft()}>
               <button
                 type="button"
                 class="quiet"

@@ -2,10 +2,11 @@
 // `ask` sends a call and resolves with its answer, `onEvent` hears what wbd
 // says on its own. JSON-RPC 2.0, one object per line.
 //
-// In the app the lines travel over Tauri. In a plain browser (`npm run dev`)
+// In the app the lines travel over WebView2. In a plain browser (`npm run dev`)
 // they travel over the dev server's WebSocket. Nothing else needs to know which.
 
 import { createSignal } from 'solid-js';
+import { desktop } from './host';
 import type { Answer } from './protocol/Answer';
 import type { Call } from './protocol/Call';
 import type { Event } from './protocol/Event';
@@ -72,7 +73,7 @@ export async function connect() {
   setStatus('connecting');
   setStopReason();
   try {
-    send = '__TAURI_INTERNALS__' in window ? await overTauri() : await overSocket();
+    send = desktop ? overDesktop(desktop) : await overSocket();
     for (const line of unsent.splice(0)) send(line);
   } catch (err) {
     down(err instanceof Error ? err.message : String(err));
@@ -100,23 +101,22 @@ function down(reason: string) {
   setStopReason(reason);
   for (const call of waiting.values()) call.reject(new DaemonError(reason));
   waiting.clear();
+  unsent.length = 0;
 }
 
 /** The app's events are listened for once, however often wbd is started. */
 let hearing = false;
 
-async function overTauri() {
-  const { invoke } = await import('@tauri-apps/api/core');
+function overDesktop(host: NonNullable<typeof desktop>) {
   if (!hearing) {
+    host.addEventListener('message', ({ data }) => {
+      if (data.startsWith('line:')) receive(data.slice(5));
+      else if (data.startsWith('exit:')) down(data.slice(5));
+    });
     hearing = true;
-    const { listen } = await import('@tauri-apps/api/event');
-    await listen<string>('wbd-line', (e) => receive(e.payload));
-    await listen<string>('wbd-exit', (e) => down(e.payload));
   }
-  await invoke('daemon_start');
-  return (line: string) => {
-    invoke('daemon_send', { line }).catch((err) => down(String(err)));
-  };
+  host.postMessage('start');
+  return (line: string) => host.postMessage(`send:${line}`);
 }
 
 function overSocket() {

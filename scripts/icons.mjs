@@ -8,7 +8,7 @@
 import { writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
-const OUT = new URL('../app/src-tauri/icons/', import.meta.url);
+const OUT = new URL('../hosts/windows/icons/', import.meta.url);
 
 // The mark's filled cells, 0 to 15, left to right, top to bottom.
 const CELLS = [1, 2, 3, 4, 5, 7, 10, 14];

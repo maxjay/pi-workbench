@@ -1,6 +1,6 @@
 // A pull request's overview, in the middle: its title and what it says it
-// does, which you can change when it is yours; its tickets; what must be
-// true before it completes; and the threads about the whole of it.
+// does, which you can change; its tickets; who reviews it; and the threads
+// about the whole of it.
 
 import { createSignal, For, Show } from 'solid-js';
 import { createAction } from '../../components/action';
@@ -10,17 +10,7 @@ import { comment, describedAs, editPull, keepPicture, talksOf, threadTalk } from
 import { type Pull, ticketHue, voteWord } from './parts';
 import { Said } from './Said';
 
-/** A policy's state, as the colour of its square and a word. */
-function policyState(status: string): { tone: string; word: string } {
-  if (status === 'approved') return { tone: 'ok', word: '' };
-  if (status === 'rejected') return { tone: 'failed', word: 'not met' };
-  if (status === 'broken') return { tone: 'failed', word: 'broken' };
-  if (status === 'running') return { tone: 'working', word: 'running' };
-  if (status === 'queued') return { tone: 'working', word: 'waiting' };
-  return { tone: 'faint', word: 'does not apply' };
-}
-
-export function Overview(props: { p: Pull; onChecks: () => void }) {
+export function Overview(props: { p: Pull }) {
   const p = () => props.p;
   const review = () => p().review;
   const general = () => review().threads.filter((thread) => !thread.place);
@@ -30,8 +20,6 @@ export function Overview(props: { p: Pull; onChecks: () => void }) {
       (talk) =>
         talk.thread === undefined && talk.place && !review().files.some((f) => f.path === talk.place?.file),
     );
-  const applying = () => review().policies.filter((policy) => policy.status !== 'notApplicable');
-  const met = () => applying().filter((policy) => policy.status === 'approved').length;
 
   // Changing the title and the description.
   const [draft, setDraft] = createSignal<{ title: string; description: string }>();
@@ -44,8 +32,8 @@ export function Overview(props: { p: Pull; onChecks: () => void }) {
   const saving = createAction(async () => {
     const now = draft();
     if (!now?.title.trim()) return;
+    // What was saved shows as dova tells of it.
     await editPull(p().dir, p().pr, now.title.trim(), now.description);
-    await p().reload();
     setDraft();
   });
   /** Keeps a picture where dova can read it, and writes it into the description where the cursor is. */
@@ -83,16 +71,14 @@ export function Overview(props: { p: Pull; onChecks: () => void }) {
             <section class="overview-what">
               <div class="overview-title">
                 <h2>{review().pr.title}</h2>
-                <Show when={review().mine}>
-                  <button
-                    type="button"
-                    class="quiet"
-                    disabled={starting.busy()}
-                    onClick={() => void starting.run()}
-                  >
-                    Edit
-                  </button>
-                </Show>
+                <button
+                  type="button"
+                  class="quiet"
+                  disabled={starting.busy()}
+                  onClick={() => void starting.run()}
+                >
+                  Edit
+                </button>
               </div>
               <Show when={starting.error()}>{(error) => <p class="note-failed">{error()}</p>}</Show>
               <Show when={review().description.trim()} fallback={<span class="dim">No description.</span>}>
@@ -172,36 +158,6 @@ export function Overview(props: { p: Pull; onChecks: () => void }) {
                   <span style={{ color: ticketHue(item.type) }}>#{item.id}</span>
                   <span class="overview-row-name">{item.title}</span>
                   <span class="dim">{[item.type, item.state].filter(Boolean).join(' · ')}</span>
-                </button>
-              )}
-            </For>
-          </section>
-        </Show>
-
-        <Show when={review().pr.status === 'active' && applying().length > 0}>
-          <section class="overview-part" aria-label="To complete">
-            <span class="overview-label">
-              To complete ·{' '}
-              <span data-state={review().ready ? 'ok' : undefined}>
-                {review().ready ? 'ready' : `${met()} of ${applying().length}`}
-              </span>
-            </span>
-            <For each={applying()}>
-              {(policy) => (
-                <button
-                  type="button"
-                  class="row overview-row"
-                  onClick={() =>
-                    /build/i.test(policy.name) || !policy.blocking ? props.onChecks() : undefined
-                  }
-                >
-                  <span class="sq" data-tone={policyState(policy.status).tone} />
-                  <span class="overview-row-name">{policy.name}</span>
-                  <span class="dim">
-                    {[policyState(policy.status).word, policy.blocking ? '' : 'optional']
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
                 </button>
               )}
             </For>

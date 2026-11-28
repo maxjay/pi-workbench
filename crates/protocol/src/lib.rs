@@ -201,6 +201,9 @@ pub enum Call {
         #[ts(type = "number")]
         pr: u64,
     },
+    /// Stops keeping an opened pull request up to date.
+    #[serde(rename = "pull.close")]
+    PullClose { subscription: String },
     /// What changed in some of a pull request's files.
     #[serde(rename = "pull.files")]
     PullFiles {
@@ -566,7 +569,12 @@ pub enum Answer {
     Pull(PullView),
     Before(PullBefore),
     Created(PullRequest),
-    Review(Review),
+    /// An opened pull request. It is kept up to date until `pull.close`: each change comes
+    /// as a `review` event with the same subscription.
+    Review {
+        subscription: String,
+        review: Review,
+    },
     /// What changed in the files of a pull request that were asked for.
     Changed {
         files: Vec<ChangedFile>,
@@ -665,6 +673,16 @@ pub enum Event {
     Conversation { id: String, changes: Vec<Change> },
     /// A codespace was named, or got a repo: the list is to be asked for again.
     Codespaces,
+    /// An opened pull request changed. `sections` names the parts of it that did, in dova's
+    /// words: `details`, `reviewers`, `discussion`, `checks`, `statuses`, `labels`,
+    /// `workItems`, `files`.
+    Review {
+        subscription: String,
+        review: Box<Review>,
+        sections: Vec<String>,
+    },
+    /// An opened pull request is no longer kept up to date. Open it again.
+    ReviewGone { subscription: String },
 }
 
 /// Why a call wasn't answered: a JSON-RPC error.

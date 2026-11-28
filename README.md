@@ -6,7 +6,7 @@ A window on Claude Code or Pi, on Windows, with the agent, your code and your te
 - **Codespaces**: a folder in WSL with its files, an editor, terminals, and the agent beside them.
 - **Pull requests and tickets**: yours on Home, and each one in a tab of its own, through [dova](https://dova.maxjay.dev) 0.4.4 or newer.
 
-**Status:** version 2, written from nothing. All 8 steps of the plan are built: the window, `wbd` in WSL, the look, codespaces with their files and an editor, terminals, the agent (Pi or Claude Code) with the scratchpad, the installer, your pull requests on Home, and creating a pull request from a branch. The design of those is the canvas [Workbench: pull requests first](https://claude.ai/artifact/MZ8HA4JYAe6RkNRzP4NKni).
+**Status:** version 2, written from nothing. The Windows app runs directly from `workbench.exe` and carries `wbd` for WSL. It includes the scratchpad, codespaces with their files, editor and terminals, your pull requests on Home, and creating a pull request from a branch. The design of those is the canvas [Workbench: pull requests first](https://claude.ai/artifact/MZ8HA4JYAe6RkNRzP4NKni).
 
 After the plan, the pull request's tab and the ticket's tab were written again from the canvas [Pull request review](https://claude.ai/artifact/UiMMnaYNVHsSe3XExdGkFP):
 
@@ -23,14 +23,14 @@ After the plan, the pull request's tab and the ticket's tab were written again f
 │  Solid + TypeScript         │          │  Rust, one process: it     │
 │            │ ▲              │  stdio   │  does the work the page    │
 │            ▼ │              │◄────────►│  asks for, next to the     │
-│ app/src-tauri  the app      │  JSON    │  code, the agents and dova │
+│ hosts/windows  the app      │  JSON    │  code, the agents and dova │
 │  a window, and a pipe to wbd│  lines   │                            │
 └─────────────────────────────┘          └────────────────────────────┘
         crates/protocol: every message both sides can send
 ```
 
 - **The page** draws everything and keeps a copy of what `wbd` last told it.
-- **The app** opens the window, starts `wbd` through `wsl.exe`, and carries lines both ways. It doesn't read them.
+- **The app** embeds the built page and opens it in the system WebView2 runtime, starts `wbd` through `wsl.exe`, and carries lines both ways. It doesn't read them.
 - **wbd** runs inside WSL and does the work.
 - **The protocol** is JSON-RPC 2.0, one object per line. The Rust types in `crates/protocol` are the source, and the TypeScript types in `app/ui/src/protocol` are generated from them by `cargo test -p protocol`.
 
@@ -42,7 +42,7 @@ After the plan, the pull request's tab and the ticket's tab were written again f
 wsl -e sh -l scripts/wbd.sh        # build wbd and put it in ~/.local/bin, in WSL
 cd app/ui && npm install
 npm run dev                        # the page in a browser, at 127.0.0.1:5173
-npm run tauri dev                  # the app
+npm run desktop                    # build the page and run the native Windows host
 npm run check                      # Biome and TypeScript
 ```
 
@@ -50,7 +50,9 @@ In WSL: `cargo test -p protocol -p wbd`.
 
 ## Release
 
-Set the version in `Cargo.toml`, then push a tag of the same version, like `v2.0.0-alpha.2`. That builds the app and its installer, publishes both as a GitHub release, and puts them on [workbench.maxjay.dev](https://workbench.maxjay.dev) beside the page in `site/public`: `workbench.exe` is the app as one file that runs as it is, and `workbench-setup.exe` installs it.
+To build the standalone Windows executable, set `WBD_BUNDLE` to the Windows path of the static x86-64 Linux `wbd` and run `.\scripts\build-windows.ps1` from the repository root. The resulting file is `target/x86_64-pc-windows-msvc/release/workbench.exe`.
+
+Set the version in `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe` as the Windows release asset and makes it available on [workbench.maxjay.dev](https://workbench.maxjay.dev).
 
 ## Licence
 

@@ -11,6 +11,7 @@ mod files;
 mod fold;
 mod git;
 mod health;
+mod live;
 mod log;
 mod places;
 mod pulls;
@@ -47,6 +48,8 @@ struct Ctx {
     dova: dova::Dova,
     pulls: pulls::Pulls,
     reviews: review::Reviews,
+    /// The pull requests dova keeps up to date.
+    live: live::Live,
     forms: tickets::Forms,
 }
 
@@ -112,12 +115,33 @@ async fn main() -> ExitCode {
         dova: dova::Dova::default(),
         pulls: pulls::Pulls::default(),
         reviews: review::Reviews::default(),
+        live: live::Live::default(),
         forms: tickets::Forms::default(),
     });
     ctx.terminals.start();
     if let Some(door) = door {
         tokio::spawn(wb::serve(door.listener, ctx.clone()));
     }
+
+    // What dova says unasked, a change to a pull request it keeps up to date, goes to the page.
+    let (notes, mut heard) = mpsc::unbounded_channel();
+    ctx.dova.hear(notes);
+    let hearing = ctx.clone();
+    tokio::spawn(async move {
+        while let Some(note) = heard.recv().await {
+            for event in hearing.live.heard(&note) {
+                let _ = hearing.out.send(protocol::event(&event));
+            }
+            // A view dova gave up on is still on its list until it is closed.
+            if note["method"] == "pr.disconnected" {
+                let closing = hearing.clone();
+                let asked = serde_json::json!({ "subscription": note["params"]["subscription"] });
+                tokio::spawn(async move {
+                    let _ = closing.dova.call("pr.close", "/", asked).await;
+                });
+            }
+        }
+    });
 
     // The checkouts of pull requests that ended are removed: a while after starting, then
     // each hour.
@@ -417,7 +441,17 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             Answer::Done
         }
         Call::PullStatus { dir, pr } => Answer::Pull(pulls::status(&ctx.dova, &dir, pr).await?),
-        Call::PullOpen { dir, pr } => Answer::Review(ctx.reviews.open(&ctx.dova, &dir, pr).await?),
+        Call::PullOpen { dir, pr } => {
+            let (subscription, review) = ctx.live.open(&ctx.dova, &ctx.reviews, &dir, pr).await?;
+            Answer::Review {
+                subscription,
+                review,
+            }
+        }
+        Call::PullClose { subscription } => {
+            ctx.live.close(&ctx.dova, &subscription).await;
+            Answer::Done
+        }
         Call::PullFiles { dir, pr, paths } => Answer::Changed {
             files: ctx.reviews.files(&ctx.dova, &dir, pr, &paths).await?,
         },
@@ -550,7 +584,14 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
                 found: &found,
             };
             let repos = ctx.places.repos();
-            let made = ctx.reviews.session(&ctx.dova, &at, &repos, &dir, pr, clone);
+            // What the agent is told is the pull request as the tab has it open.
+            let review = ctx
+                .live
+                .latest(&dir, pr)
+                .ok_or_else(|| Error::NotFound(format!("pull request {pr} is not open")))?;
+            let made = ctx
+                .reviews
+                .session(&ctx.dova, &at, &repos, &dir, pr, &review, clone);
             let made = made.await;
             if clone {
                 ctx.places.changed();

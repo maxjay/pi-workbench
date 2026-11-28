@@ -3,7 +3,7 @@
 // file and line in a log that this pull request changes opens in the diff.
 // Picking a run also tells the chat on the right that you are on it.
 
-import { createEffect, createResource, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createResource, createSignal, For, on, Show } from 'solid-js';
 import { createAction } from '../../components/action';
 import { openUrl } from '../../components/open';
 import type { CheckRun } from '../../protocol/CheckRun';
@@ -43,8 +43,6 @@ export function Checks(props: {
   runs: CheckRun[] | undefined;
   /** Asks for the runs again. */
   onChanged: () => void;
-  /** Whether the pull request's tab is the one shown. */
-  shown: () => boolean;
 }) {
   const p = () => props.p;
   const [picked, setPicked] = createSignal<number>();
@@ -53,16 +51,26 @@ export function Checks(props: {
     () => run()?.id,
     (id) => runSteps(p().dir, id),
   );
-  // A run that isn't finished is asked about again while this is shown.
-  createEffect(() => {
-    if (!run() || run()?.status === 'completed') return;
-    const timer = setInterval(() => {
-      if (document.hidden || !props.shown()) return;
-      props.onChanged();
-      void refetch();
-    }, 10_000);
-    onCleanup(() => clearInterval(timer));
-  });
+  // The runs are asked for again when Azure DevOps says the checks changed. A run that moved on
+  // since is asked about again then, its steps too.
+  const state = createMemo(
+    () => {
+      const r = run();
+      return r ? { id: r.id, at: `${r.status} ${r.result}` } : undefined;
+    },
+    undefined,
+    { equals: (a, b) => a?.id === b?.id && a?.at === b?.at },
+  );
+  // Picking another run asks for its steps by itself: only the same run moving on is asked again.
+  createEffect(
+    on(
+      state,
+      (now, before) => {
+        if (now && before && now.id === before.id) void refetch();
+      },
+      { defer: true },
+    ),
+  );
 
   const [stepAt, setStepAt] = createSignal<number>();
   // A run opens on the step that failed, or else on its last step that left a log.

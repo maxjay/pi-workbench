@@ -1,10 +1,5 @@
-//! Which wbd to run. On Windows it's `~/.local/bin/wbd` in the default WSL
-//! distro, installed there by the app; elsewhere, the `wbd` on PATH.
-//! `WBD` names another one: on Windows, a path inside WSL.
-
 use std::process::Command;
 
-#[cfg(windows)]
 pub fn command() -> Result<Command, String> {
     use crate::wsl;
 
@@ -21,11 +16,4 @@ pub fn command() -> Result<Command, String> {
             ]))
         }
     }
-}
-
-#[cfg(not(windows))]
-pub fn command() -> Result<Command, String> {
-    Ok(Command::new(
-        std::env::var("WBD").unwrap_or_else(|_| "wbd".into()),
-    ))
 }
