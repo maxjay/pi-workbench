@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "2.0.0-alpha.14"
+version = "2.0.0-alpha.15"
 dependencies = [
  "serde",
  "serde_json",
@@ -492,7 +492,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wbd"
-version = "2.0.0-alpha.14"
+version = "2.0.0-alpha.15"
 dependencies = [
  "base64",
  "libc",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "workbench"
-version = "2.0.0-alpha.14"
+version = "2.0.0-alpha.15"
 dependencies = [
  "embed-resource",
  "miniz_oxide",

@@ -8,7 +8,7 @@ use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
-/// The Linux wbd, deflated by build.rs. Empty in a build without one.
+/// The Linux wbd, as it was built. Empty in a build without one.
 const BUNDLED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wbd"));
 
 /// Keeps `wsl.exe` from opening a console window of its own.
@@ -29,9 +29,8 @@ pub fn install() -> Result<(), String> {
     if BUNDLED.is_empty() {
         return Ok(());
     }
-    let wbd = miniz_oxide::inflate::decompress_to_vec(BUNDLED)
-        .map_err(|err| format!("couldn't unpack wbd: {err:?}"))?;
-    let expected = cksum(&wbd);
+    let wbd = BUNDLED;
+    let expected = cksum(wbd);
     if installed() == Some(expected) {
         return Ok(());
     }
@@ -58,7 +57,7 @@ mv -f "$tmp" "$HOME/.local/bin/wbd""#;
     .stderr(Stdio::piped())
     .spawn()
     .map_err(failed)?;
-    let write = child.stdin.take().expect("stdin is piped").write_all(&wbd);
+    let write = child.stdin.take().expect("stdin is piped").write_all(wbd);
     let output = child.wait_with_output().map_err(failed)?;
     write.map_err(failed)?;
     if output.status.success() {
