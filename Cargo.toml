@@ -15,6 +15,7 @@ ts-rs = "12"
 tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "net", "process", "sync", "time"] }
 
 [profile.release]
-lto = "thin"
+lto = "fat"
+opt-level = "z"
 codegen-units = 1
 strip = true

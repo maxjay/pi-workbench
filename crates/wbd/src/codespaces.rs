@@ -7,12 +7,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use protocol::{Codespace, Folder};
 
 use crate::error::Error;
 use crate::files;
+use crate::repos::name_of;
 
 pub struct Codespaces {
     file: PathBuf,
@@ -38,21 +38,9 @@ impl Codespaces {
     /// The store, with `pi` as the folder Pi's own workspaces are in, if there is one.
     fn beside(data_dir: &Path, pi: Option<PathBuf>) -> Self {
         let file = data_dir.join("codespaces.json");
-        // The list had another name when these were called workspaces. It is kept, under
-        // the new one.
-        let before = data_dir.join("workspaces.json");
-        if !file.exists() && before.exists() {
-            let _ = std::fs::rename(&before, &file);
-        }
-        let list = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let list = files::read_json(&file);
         let adopted_file = data_dir.join("adopted.json");
-        let adopted = std::fs::read_to_string(&adopted_file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let adopted = files::read_json(&adopted_file);
         Codespaces {
             file,
             list: Mutex::new(list),
@@ -149,9 +137,7 @@ impl Codespaces {
             return Err(Error::NotFound(format!("no folder at {}", path.display())));
         }
         let path = path.canonicalize().map_err(|err| Error::io(&path, err))?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as u64);
+        let now = files::now();
         self.change(|list| {
             let path = path.display().to_string();
             if let Some(codespace) = list.iter_mut().find(|codespace| codespace.path == path) {
@@ -194,9 +180,7 @@ impl Codespaces {
             // It is listed by when it was last changed, not as if it was opened just now.
             let changed = std::fs::metadata(folder)
                 .and_then(|data| data.modified())
-                .ok()
-                .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |since| since.as_millis() as u64);
+                .map_or(0, files::millis);
             let path = folder.display().to_string();
             let _ = self.change(|list| {
                 if list.iter().any(|codespace| codespace.path == path) {
@@ -294,14 +278,6 @@ fn called(codespace: &Codespace) -> String {
         Some(main) => format!("{main}-{work}"),
         None => work.to_string(),
     }
-}
-
-/// A folder's own name.
-fn name_of(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
 }
 
 /// `~` and `~/x` are in your home folder.

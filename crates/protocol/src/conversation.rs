@@ -2,21 +2,22 @@
 //! whichever agent it is with.
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use ts_rs::TS;
 
 /// Which agent a conversation is with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum Agent {
     Pi,
     Claude,
 }
 
 /// A conversation: where it is, and where it stands.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Conversation {
     pub id: String,
     pub agent: Agent,
@@ -25,7 +26,6 @@ pub struct Conversation {
     /// What you first wrote, shortened.
     pub title: String,
     /// When something was last said, in milliseconds since 1970.
-    #[ts(type = "number")]
     pub updated: u64,
     /// The agent is working.
     pub busy: bool,
@@ -40,9 +40,9 @@ pub struct Conversation {
 }
 
 /// What an agent offers, as the agent itself says.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Offer {
     pub signed_in: bool,
     pub models: Vec<Model>,
@@ -52,9 +52,9 @@ pub struct Offer {
     pub effort: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Model {
     /// What the agent knows it by.
     pub id: String,
@@ -64,9 +64,9 @@ pub struct Model {
 }
 
 /// A question from the agent: a permission, a choice, or something to write.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Ask {
     pub id: String,
     pub title: String,
@@ -78,9 +78,9 @@ pub struct Ask {
 }
 
 /// One thing said or done in a conversation.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export)]
 pub enum Entry {
     You { text: String },
     Text { text: String },
@@ -90,9 +90,9 @@ pub enum Entry {
 }
 
 /// Something the agent did: read a file, ran a command, edited a file.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Tool {
     pub id: String,
     /// The tool's own name, such as `read` or `Bash`.
@@ -106,9 +106,9 @@ pub struct Tool {
     pub output: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum ToolStatus {
     Running,
     Done,
@@ -116,18 +116,18 @@ pub enum ToolStatus {
 }
 
 /// The text an edit replaced, and what it put there. `old` is None for a new file.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Diff {
     pub path: String,
     pub old: Option<String>,
     pub new: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum Tone {
     Info,
     Warning,
@@ -135,18 +135,18 @@ pub enum Tone {
 }
 
 /// A whole conversation: for opening one.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ConversationView {
     pub state: Conversation,
     pub entries: Vec<Entry>,
 }
 
 /// What changed in a conversation since the last event about it.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export)]
 pub enum Change {
     /// An entry is new, or replaces the one at its index.
     Entry {

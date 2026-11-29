@@ -6,6 +6,7 @@
 // adds everyone in it at once.
 
 import { createEffect, createMemo, createResource, createSignal, For, on, Show } from 'solid-js';
+import { count } from '../../components/count';
 import { ask } from '../../daemon';
 import type { Person } from '../../protocol/Person';
 import type { RepoPick } from '../../protocol/RepoPick';
@@ -104,7 +105,7 @@ export function Filter() {
       group,
       kind: 'team',
       title: team.name,
-      detail: `${team.project} · ${team.members.length} ${team.members.length === 1 ? 'person' : 'people'}${inIt > 0 ? `, ${inIt} added` : ''}`,
+      detail: `${team.project} · ${count(team.members.length, 'person', 'people')}${inIt > 0 ? `, ${inIt} added` : ''}`,
       word: team.members.length === 0 ? '' : all ? 'remove all' : 'add all',
       run: () => (all ? dropPeople(team.members) : addPeople(team.members)),
     };

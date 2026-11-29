@@ -3,6 +3,7 @@
 // branch is ahead and the way to open one.
 
 import { createResource, onCleanup, onMount, Show } from 'solid-js';
+import { count } from '../../components/count';
 import { pullHue } from '../../components/hues';
 import { health } from '../../state/health';
 import { pullBefore, pullStatus, written } from '../../state/pull';
@@ -19,7 +20,7 @@ export function BranchPull(props: {
   // Nothing to ask without dova. A folder that isn't cloned from Azure Repos just has no line.
   const [view, { refetch }] = createResource(
     () => (health()?.dova ? ([props.dir, written()] as const) : undefined),
-    ([dir]) => pullStatus(dir, null).catch(() => undefined),
+    ([dir]) => pullStatus(dir).catch(() => undefined),
   );
   const [before] = createResource(
     () =>
@@ -43,7 +44,7 @@ export function BranchPull(props: {
             <Show when={ahead() > 0}>
               <div class="branch-pull">
                 <span class="dim">
-                  {ahead()} {ahead() === 1 ? 'commit' : 'commits'} ahead of{' '}
+                  {count(ahead(), 'commit', 'commits')} ahead of{' '}
                   {before.latest?.base.replace(/^origin\//, '')}
                 </span>
                 <button type="button" class="button" onClick={props.onNew}>

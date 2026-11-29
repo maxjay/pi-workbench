@@ -13,7 +13,7 @@ export function NewPull(props: { dir: string; onDone: () => void }) {
   );
   const [status] = createResource(
     () => [props.dir, written()] as const,
-    ([dir]) => pullStatus(dir, null),
+    ([dir]) => pullStatus(dir),
   );
   const [title, setTitle] = createSignal('');
   const [body, setBody] = createSignal('');

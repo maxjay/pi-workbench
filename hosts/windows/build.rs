@@ -22,7 +22,8 @@ fn main() {
     let daemon = out.join("wbd");
     if let Some(path) = env::var_os("WBD_BUNDLE").map(PathBuf::from) {
         println!("cargo:rerun-if-changed={}", path.display());
-        fs::copy(path, daemon).expect("WBD_BUNDLE should name the Linux wbd");
+        let wbd = fs::read(path).expect("WBD_BUNDLE should name the Linux wbd");
+        fs::write(daemon, miniz_oxide::deflate::compress_to_vec(&wbd, 9)).unwrap();
     } else {
         fs::write(daemon, []).unwrap();
     }

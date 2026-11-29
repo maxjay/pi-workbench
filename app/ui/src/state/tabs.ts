@@ -19,7 +19,7 @@ const [active, setActive] = createSignal<TabId>('home');
 export { active, tabs };
 
 /** What a tab's page says about itself for the row of tabs: its colour, and where its agent stands. */
-export interface TabMark {
+interface TabMark {
   hue?: string;
   standing?: 'asking' | 'working';
 }

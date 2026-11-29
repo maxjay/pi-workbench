@@ -6,7 +6,10 @@ import type { Place } from '../../protocol/Place';
 import type { Review } from '../../protocol/Review';
 import type { Host } from './talker';
 
-export { hue, pullHue, ticketHue } from '../../components/hues';
+export { pullHue, ticketHue } from '../../components/hues';
+
+/** The mark in front of a diff's line, as the diff writes it. */
+export const MARK = { context: ' ', added: '+', removed: '-' } as const;
 
 /** What the agent is told you are on. Nothing means the whole pull request. */
 export type About =

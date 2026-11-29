@@ -4,10 +4,7 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-}
-
-/* Scrollbars in the app's own colours, thin, wherever something scrolls. */
-* {
+  /* Scrollbars in the app's own colours, thin, wherever something scrolls. */
   scrollbar-color: var(--faint) transparent;
   scrollbar-width: thin;
 }
@@ -1251,11 +1248,6 @@ svg.glyph {
 
 /* Home's pull requests */
 
-.pull {
-  border-bottom: 1px solid var(--line);
-  padding: 4px 0;
-}
-
 .pull-open {
   color: var(--ink);
   text-decoration: underline;
@@ -1316,12 +1308,6 @@ svg.glyph {
 
 .new-pull > * {
   width: min(760px, 100%);
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .field label {
@@ -1396,11 +1382,7 @@ svg.glyph {
   color: var(--ink);
 }
 
-/* Shared words: a colour that says what a thing is, and a quiet button */
-
-.accent {
-  color: var(--accent);
-}
+/* Shared words: a mark with nothing to say, and a quiet button */
 
 .mark[data-state="none"] {
   color: var(--dim);
@@ -1450,6 +1432,9 @@ svg.glyph {
 
 /* A field is a line to write on, not a box. */
 .field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   height: 28px;
   padding: 0 2px;
   background: none;
@@ -1569,19 +1554,16 @@ svg.glyph {
 /* Settings: the theme is picked by its word. The one in ink is the one that is on. */
 .setting-theme {
   display: flex;
+  align-items: center;
   gap: 2px;
   margin-left: -8px;
+  padding: 6px 0;
 }
 
 /* xterm paints its own ground black under the screen. It takes the paper's colour, in either theme. */
 .terminal .xterm-viewport {
   /* biome-ignore lint/complexity/noImportantStyles: xterm sets its own ground in a style of higher weight */
   background-color: var(--paper) !important;
-}
-
-.setting-theme {
-  align-items: center;
-  padding: 6px 0;
 }
 
 /* The Log tab: wbd's log file, a line for each thing it did, as the file has it. The line is as

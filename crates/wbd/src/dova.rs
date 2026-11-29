@@ -84,7 +84,7 @@ impl Dova {
             }
         }
         let what = format!("{method} {}", log::given(&params, "cwd"));
-        let running = log::begin(LogKind::Dova, what.trim_end(), Some(cwd));
+        let running = log::begin(LogKind::Dova, what.trim_end(), Some(cwd), false);
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let result = self.asked(id, method, format!("{line}\n")).await;

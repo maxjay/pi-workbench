@@ -98,10 +98,7 @@ struct Checkout {
 
 /// The checkouts on the list in `own`.
 fn checkouts(own: &Path) -> Vec<Checkout> {
-    std::fs::read_to_string(own.join("pulls.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    files::read_json(&own.join("pulls.json"))
 }
 
 fn keep_checkouts(own: &Path, list: &[Checkout]) {
@@ -626,9 +623,7 @@ pub fn keep_picture(data: &Path, name: &str, base64: &str) -> Result<String, Err
         .to_ascii_lowercase();
     let folder = data.join("pictures");
     std::fs::create_dir_all(&folder).map_err(|err| Error::io(&folder, err))?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis());
+    let stamp = files::now();
     let path = folder.join(format!("picture-{stamp}.{ending}"));
     std::fs::write(&path, bytes).map_err(|err| Error::io(&path, err))?;
     Ok(path.display().to_string())

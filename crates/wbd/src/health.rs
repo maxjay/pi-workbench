@@ -27,7 +27,7 @@ pub async fn check() -> Health {
 /// doesn't answer. `var` names another binary to run in its place.
 async fn version(var: &str, program: &str) -> Option<String> {
     let program = std::env::var(var).unwrap_or_else(|_| program.into());
-    let running = log::begin(LogKind::Run, &format!("{program} --version"), None);
+    let running = log::begin(LogKind::Run, &format!("{program} --version"), None, false);
     // Its own stdin: wbd's stdin is the page's, and a child must not read it.
     let run = Command::new(program)
         .arg("--version")

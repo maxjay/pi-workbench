@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Split};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use protocol::{Agent, Conversation, ConversationView, Entry, Tone, Tool, ToolStatus};
 use serde::Deserialize;
@@ -275,9 +274,7 @@ fn session(path: &Path) -> Result<(Conversation, Lines), String> {
         agent: Agent::Pi,
         cwd,
         title: String::new(),
-        updated: changed
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as u64),
+        updated: crate::files::millis(changed),
         busy: false,
         ask: None,
         stopped: None,

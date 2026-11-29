@@ -260,15 +260,10 @@ pub struct Running {
     ended: bool,
 }
 
-/// Something started. Its line is written when it ends.
-pub fn begin(kind: LogKind, what: &str, place: Option<&str>) -> Running {
-    let id = log().begin(kind, what, place, false);
-    Running { id, ended: false }
-}
-
-/// The same for something asked every few seconds: see the top of this file.
-pub fn begin_quiet(kind: LogKind, what: &str, place: Option<&str>) -> Running {
-    let id = log().begin(kind, what, place, true);
+/// Something started. Its line is written when it ends. A `quiet` one is asked every few
+/// seconds: see the top of this file.
+pub fn begin(kind: LogKind, what: &str, place: Option<&str>, quiet: bool) -> Running {
+    let id = log().begin(kind, what, place, quiet);
     Running { id, ended: false }
 }
 

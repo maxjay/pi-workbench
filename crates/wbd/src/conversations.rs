@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use protocol::{Agent, Ask, Conversation, ConversationView, Entry, Event};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use tokio::sync::oneshot;
 use crate::agent::{self, name};
 use crate::codespaces::Codespaces;
 use crate::error::Error;
-use crate::files;
+use crate::files::{self, now};
 use crate::fold::{Folded, Update};
 use crate::log::{self, LogKind};
 use crate::{repos, wb};
@@ -495,7 +495,7 @@ async fn write(live: &Live, mut line: String) -> Result<(), Error> {
 }
 
 fn read(path: &Path) -> Option<Saved> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    files::read_json(path)
 }
 
 /// Why an agent's own session wasn't taken in.
@@ -533,12 +533,6 @@ fn plain(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
 }
 
 /// What you first wrote, as a title: its first line, cut short. What a tab put in front of it,

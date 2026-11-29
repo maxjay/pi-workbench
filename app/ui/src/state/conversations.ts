@@ -1,15 +1,15 @@
 // Conversations with an agent: the ones open in the page, kept up to date
 // from wbd's events, and each folder's list of them.
 
-import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { ask, onEvent } from '../daemon';
 import type { Agent } from '../protocol/Agent';
 import type { Conversation } from '../protocol/Conversation';
 import type { Entry } from '../protocol/Entry';
 import type { Offer } from '../protocol/Offer';
+import { persisted, persistedStore } from './persisted';
 
-export interface Open {
+interface Open {
   state: Conversation;
   entries: Entry[];
 }
@@ -107,16 +107,9 @@ export const answer = (id: string, question: string, answer: string | null) =>
 export const agentName: Record<Agent, string> = { pi: 'Pi', claude: 'Claude Code' };
 
 /** The agent a new conversation starts with. Kept in the window's own storage. */
-const [defaultAgent, pickDefault] = createSignal<Agent>(
-  localStorage.getItem('agent') === 'claude' ? 'claude' : 'pi',
-);
+const [defaultAgent, setDefaultAgent] = persisted<Agent>('agent', 'pi');
 
-export { defaultAgent };
-
-export function setDefaultAgent(agent: Agent) {
-  localStorage.setItem('agent', agent);
-  pickDefault(agent);
-}
+export { defaultAgent, setDefaultAgent };
 
 /** Where a folder's conversations stand, for its tab: asking beats working. */
 export function standing(cwd: string): 'asking' | 'working' | undefined {
@@ -146,24 +139,14 @@ export async function askOffer(agent: Agent) {
 }
 
 /** What a new conversation with each agent starts on: what you last picked. Kept in the window's own storage. */
-const [picks, setPicks] = createStore<Record<Agent, Picked>>(storedPicks());
+const [picks, setPicks] = persistedStore<Record<Agent, Picked>>('picks', {
+  pi: { model: null, effort: null },
+  claude: { model: null, effort: null },
+});
 
 export { picks };
 
-function storedPicks(): Record<Agent, Picked> {
-  const none = { model: null, effort: null };
-  try {
-    const stored = JSON.parse(localStorage.getItem('picks') ?? '{}');
-    return { pi: { ...none, ...stored.pi }, claude: { ...none, ...stored.claude } };
-  } catch {
-    return { pi: none, claude: { ...none } };
-  }
-}
-
-export function pick(agent: Agent, picked: Picked) {
-  setPicks(agent, picked);
-  localStorage.setItem('picks', JSON.stringify(picks));
-}
+export const pick = (agent: Agent, picked: Picked) => setPicks(agent, picked);
 
 /** Changes a conversation's model and effort. New conversations with its agent start on them too. */
 export async function setPicked(id: string, agent: Agent, picked: Picked) {

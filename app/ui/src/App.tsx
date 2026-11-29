@@ -1,18 +1,22 @@
 // The window: one row on top, and the page of the tab you are on. Ctrl K
 // goes anywhere. Ctrl W closes the tab. Ctrl comma opens Settings.
 
-import { For, onCleanup, onMount, Show } from 'solid-js';
+import { For, lazy, onCleanup, onMount, Show } from 'solid-js';
 import { OpenFolder, openFolderDialog } from './components/OpenFolder';
 import { type Item, openPalette, Palette } from './components/Palette';
 import { TopBar, titleOf } from './components/TopBar';
 import { codespaces } from './state/codespaces';
 import { active, close, codespaceOf, open, pullOf, tabs, ticketOf } from './state/tabs';
-import { CodespacePage } from './views/Codespace';
 import { Home } from './views/Home';
 import { PullPage } from './views/pull/Page';
 import { SettingsPage } from './views/Settings';
 import { TicketPage } from './views/ticket/Page';
 import { LogPage } from './views/WbdLog';
+// Heard from the start, so a codespace opened later knows the terminals already running.
+import './state/terminals';
+
+// The editor and the terminals load with the first codespace that opens, not with the window.
+const CodespacePage = lazy(() => import('./views/Codespace').then((m) => ({ default: m.CodespacePage })));
 
 /** Ctrl K's list: the open tabs, every codespace, and what you can do. */
 function go() {

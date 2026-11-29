@@ -7,9 +7,7 @@
 import type { Place } from '../../protocol/Place';
 import type { Review } from '../../protocol/Review';
 import type { Thread } from '../../protocol/Thread';
-import { linesAt } from './parts';
-
-const MARK = { context: ' ', added: '+', removed: '-' } as const;
+import { linesAt, MARK } from './parts';
 
 /** What a question is about, written in front of it for the agent. `under` marks one asked under the lines. */
 export function header(where: string, context: string, under: boolean) {
@@ -62,7 +60,7 @@ const FINDINGS = /```(?:findings|json)?\s*(\[[\s\S]*?\])\s*```\s*$/;
 /** What the agent wrote, without the list that is for the app. */
 export const withoutFindings = (text: string) => text.replace(FINDINGS, '').trimEnd();
 
-export interface Finding {
+interface Finding {
   place: Place;
   text: string;
 }

@@ -7,7 +7,7 @@ import { createStore } from 'solid-js/store';
 import { ask, DaemonError } from '../daemon';
 import type { FileContent } from '../protocol/FileContent';
 
-export interface Buffer {
+interface Buffer {
   /** As read, or as written. Only text is edited. */
   content: FileContent;
   disk: string;

@@ -7,10 +7,6 @@ import type { GitSummary } from "./GitSummary";
  */
 export type GitStatus = { summary: GitSummary, 
 /**
- * The repository's top folder.
- */
-root: string, 
-/**
  * The changed files, relative to the folder asked about.
  */
 files: Array<GitFile>, };

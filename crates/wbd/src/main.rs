@@ -41,6 +41,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 struct Ctx {
     /// wbd's one writer: lines for the page.
     out: mpsc::UnboundedSender<String>,
+    /// Where wbd keeps its own files.
+    data: PathBuf,
     codespaces: Arc<Codespaces>,
     places: places::Places,
     terminals: Terminals,
@@ -71,7 +73,8 @@ async fn main() -> ExitCode {
         log::note(LogKind::Wbd, &format!("wbd failed: {info}"));
         before(info);
     }));
-    log::open(&data_dir());
+    let data = data_dir();
+    log::open(&data);
     log::note(LogKind::Wbd, &format!("wbd {VERSION} started"));
 
     // Everything wbd says goes through this one writer, a line at a time.
@@ -100,18 +103,19 @@ async fn main() -> ExitCode {
     });
 
     // Where `wb` reaches this wbd. Without it the agents run as before.
-    let door = wb::open(&data_dir());
+    let door = wb::open(&data);
     let (env, socket) = match &door {
         Some(door) => (door.env.clone(), Some(door.socket.clone())),
         None => (Vec::new(), None),
     };
-    let codespaces = Arc::new(Codespaces::new(&data_dir()));
+    let codespaces = Arc::new(Codespaces::new(&data));
     let ctx = Arc::new(Ctx {
         out: out.clone(),
         codespaces: codespaces.clone(),
-        places: places::Places::new(&data_dir()),
+        places: places::Places::new(&data),
         terminals: Terminals::new(out.clone()),
-        conversations: Conversations::new(&data_dir(), out.clone(), env, codespaces),
+        conversations: Conversations::new(&data, out.clone(), env, codespaces),
+        data,
         dova: dova::Dova::default(),
         pulls: pulls::Pulls::default(),
         reviews: review::Reviews::default(),
@@ -153,7 +157,7 @@ async fn main() -> ExitCode {
             let own = sweeping.places.own();
             sweeping
                 .reviews
-                .sweep(&sweeping.dova, &own, &data_dir())
+                .sweep(&sweeping.dova, &own, &sweeping.data)
                 .await;
             wait = std::time::Duration::from_secs(3600);
         }
@@ -262,10 +266,12 @@ fn written(call: &Call) -> Option<log::Running> {
     let given = log::given(params, place.unwrap_or_default());
     let what = format!("{} {given}", said["method"].as_str()?);
     let place = place.and_then(|name| params[name].as_str());
-    Some(match quiet {
-        true => log::begin_quiet(LogKind::Call, what.trim_end(), place),
-        false => log::begin(LogKind::Call, what.trim_end(), place),
-    })
+    Some(log::begin(LogKind::Call, what.trim_end(), place, quiet))
+}
+
+/// The answer to a call that only does something.
+fn done(result: Result<(), Error>) -> Result<Answer, Error> {
+    result.map(|()| Answer::Done)
 }
 
 async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
@@ -280,10 +286,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             Answer::Codespaces { list }
         }
         Call::CodespacesOpen { path } => Answer::Codespace(view(ctx.codespaces.open(&path)?)),
-        Call::CodespacesForget { id } => {
-            ctx.codespaces.forget(&id)?;
-            Answer::Done
-        }
+        Call::CodespacesForget { id } => done(ctx.codespaces.forget(&id))?,
         Call::ScratchNew { text, repo } => {
             let under = ctx.places.own().join("codespaces");
             let main = repo
@@ -321,7 +324,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             folders: repos::inside(Path::new(&dir)),
             dir,
         },
-        Call::CodespaceAdd { dir, clone, branch } => {
+        Call::CodespaceAdd { dir, clone } => {
             let folder = Path::new(&dir);
             if !repos::takes(folder) {
                 return Err(Error::Conflict(
@@ -332,7 +335,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
                 .codespaces
                 .at(folder)
                 .and_then(|codespace| codespace.work);
-            let branch = branch.or(work).unwrap_or_else(|| repos::branch_for(folder));
+            let branch = work.unwrap_or_else(|| repos::branch_for(folder));
             let added = repos::add(Path::new(&clone), folder, &branch).await?;
             ctx.codespaces.took(folder, &added.name)?;
             let _ = ctx.out.send(protocol::event(&Event::Codespaces));
@@ -388,27 +391,15 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             text: git::original(Path::new(&path)).await,
         },
 
-        Call::TerminalsList { dir } => Answer::Terminals {
-            list: ctx.terminals.list(Path::new(&dir)),
-        },
         Call::TerminalOpen { cwd, cols, rows } => {
             Answer::Terminal(ctx.terminals.open(Path::new(&cwd), cols, rows)?)
         }
         Call::TerminalRead { id } => Answer::Printed {
             text: ctx.terminals.read(&id)?,
         },
-        Call::TerminalInput { id, data } => {
-            ctx.terminals.input(&id, &data)?;
-            Answer::Done
-        }
-        Call::TerminalResize { id, cols, rows } => {
-            ctx.terminals.resize(&id, cols, rows)?;
-            Answer::Done
-        }
-        Call::TerminalClose { id } => {
-            ctx.terminals.close(&id)?;
-            Answer::Done
-        }
+        Call::TerminalInput { id, data } => done(ctx.terminals.input(&id, &data))?,
+        Call::TerminalResize { id, cols, rows } => done(ctx.terminals.resize(&id, cols, rows))?,
+        Call::TerminalClose { id } => done(ctx.terminals.close(&id))?,
 
         Call::ConversationsList { cwd } => Answer::Conversations {
             list: ctx.conversations.list(&cwd),
@@ -427,20 +418,13 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             Answer::Conversation(started.await?)
         }
         Call::ConversationSet { id, model, effort } => {
-            ctx.conversations.set(&id, model, effort).await?;
-            Answer::Done
+            done(ctx.conversations.set(&id, model, effort).await)?
         }
         Call::AgentOffer { agent } => Answer::Offer(agent::offer(agent).await?),
         Call::ConversationOpen { id } => Answer::Conversation(ctx.conversations.open(&id)?),
-        Call::ConversationSend { id, text } => {
-            ctx.conversations.send(&id, &text).await?;
-            Answer::Done
-        }
-        Call::ConversationStop { id } => {
-            ctx.conversations.stop(&id).await?;
-            Answer::Done
-        }
-        Call::PullStatus { dir, pr } => Answer::Pull(pulls::status(&ctx.dova, &dir, pr).await?),
+        Call::ConversationSend { id, text } => done(ctx.conversations.send(&id, &text).await)?,
+        Call::ConversationStop { id } => done(ctx.conversations.stop(&id).await)?,
+        Call::PullStatus { dir } => Answer::Pull(pulls::status(&ctx.dova, &dir).await?),
         Call::PullOpen { dir, pr } => {
             let (subscription, review) = ctx.live.open(&ctx.dova, &ctx.reviews, &dir, pr).await?;
             Answer::Review {
@@ -468,12 +452,10 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             place,
         } => {
             let pr = ctx.reviews.handle(&ctx.dova, &dir, pr).await;
-            review::comment(&ctx.dova, &dir, &pr, &text, place).await?;
-            Answer::Done
+            done(review::comment(&ctx.dova, &dir, &pr, &text, place).await)?
         }
         Call::PullVote { dir, pr, vote } => {
-            ctx.reviews.vote(&ctx.dova, &dir, pr, vote).await?;
-            Answer::Done
+            done(ctx.reviews.vote(&ctx.dova, &dir, pr, vote).await)?
         }
         Call::PullEdit {
             dir,
@@ -482,19 +464,15 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             description,
         } => {
             let pr = ctx.reviews.handle(&ctx.dova, &dir, pr).await;
-            review::edit(&ctx.dova, &dir, &pr, title, description).await?;
-            Answer::Done
+            done(review::edit(&ctx.dova, &dir, &pr, title, description).await)?
         }
         Call::PullDescription { dir, pr } => Answer::Printed {
             text: ctx.reviews.description(&ctx.dova, &dir, pr).await?,
         },
         Call::PullPicture { name, data } => Answer::Printed {
-            text: review::keep_picture(&data_dir(), &name, &data)?,
+            text: review::keep_picture(&ctx.data, &name, &data)?,
         },
-        Call::PullSet { dir, pr, to } => {
-            ctx.reviews.set(&ctx.dova, &dir, pr, to).await?;
-            Answer::Done
-        }
+        Call::PullSet { dir, pr, to } => done(ctx.reviews.set(&ctx.dova, &dir, pr, to).await)?,
         Call::PullChecks { dir, pr } => Answer::Checks {
             runs: ctx.reviews.checks(&ctx.dova, &dir, pr).await?,
         },
@@ -505,10 +483,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
         Call::PullStepLog { dir, run, log } => Answer::Printed {
             text: ctx.reviews.step_log(&ctx.dova, &dir, run, log).await?,
         },
-        Call::PullRerun { dir, run } => {
-            ctx.reviews.rerun(&ctx.dova, &dir, run).await?;
-            Answer::Done
-        }
+        Call::PullRerun { dir, run } => done(ctx.reviews.rerun(&ctx.dova, &dir, run).await)?,
         Call::TicketsList { words } => Answer::Tickets {
             rows: {
                 let found = ctx.places.found().await;
@@ -524,42 +499,30 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             id,
             title,
             parts,
-        } => {
-            tickets::edit(&ctx.dova, &dir, id, title, parts).await?;
-            Answer::Done
-        }
+        } => done(tickets::edit(&ctx.dova, &dir, id, title, parts).await)?,
         Call::TicketField {
             dir,
             id,
             field,
             value,
-        } => {
-            tickets::set_field(&ctx.dova, &dir, id, &field, value).await?;
-            Answer::Done
-        }
+        } => done(tickets::set_field(&ctx.dova, &dir, id, &field, value).await)?,
         Call::TicketChild { dir, id, title } => Answer::Filed {
             id: tickets::child(&ctx.dova, &ctx.reviews, &ctx.forms, &dir, id, &title).await?,
         },
         Call::TicketUnlink { dir, id, child } => {
-            tickets::unlink(&ctx.dova, &dir, id, child).await?;
-            Answer::Done
+            done(tickets::unlink(&ctx.dova, &dir, id, child).await)?
         }
-        Call::TicketDone { dir, id, done } => {
-            tickets::done(&ctx.dova, &ctx.forms, &dir, id, done).await?;
-            Answer::Done
+        Call::TicketDone { dir, id, done: to } => {
+            done(tickets::done(&ctx.dova, &ctx.forms, &dir, id, to).await)?
         }
         Call::TicketSet {
             dir,
             id,
             state,
             mine,
-        } => {
-            tickets::set(&ctx.dova, &dir, id, state.as_deref(), mine).await?;
-            Answer::Done
-        }
+        } => done(tickets::set(&ctx.dova, &dir, id, state.as_deref(), mine).await)?,
         Call::TicketComment { dir, id, text } => {
-            tickets::comment(&ctx.dova, &dir, id, &text).await?;
-            Answer::Done
+            done(tickets::comment(&ctx.dova, &dir, id, &text).await)?
         }
         Call::TicketCreate {
             dir,
@@ -577,10 +540,10 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             cwd: dir,
         },
         Call::PullSession { dir, pr, clone } => {
-            let (own, data, found) = (ctx.places.own(), data_dir(), ctx.places.found().await);
+            let (own, found) = (ctx.places.own(), ctx.places.found().await);
             let at = review::Folders {
                 own: &own,
-                data: &data,
+                data: &ctx.data,
                 found: &found,
             };
             let repos = ctx.places.repos();
@@ -600,10 +563,10 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             Answer::Session { cwd, brief }
         }
         Call::PullPlace { dir, pr } => {
-            let (own, data, found) = (ctx.places.own(), data_dir(), ctx.places.found().await);
+            let (own, found) = (ctx.places.own(), ctx.places.found().await);
             let at = review::Folders {
                 own: &own,
-                data: &data,
+                data: &ctx.data,
                 found: &found,
             };
             let (cwd, checkout) = ctx.reviews.place(&ctx.dova, &at, &dir, pr).await?;
@@ -614,7 +577,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
         }
         Call::PullsSweep => {
             let own = ctx.places.own();
-            ctx.reviews.sweep(&ctx.dova, &own, &data_dir()).await;
+            ctx.reviews.sweep(&ctx.dova, &own, &ctx.data).await;
             Answer::Done
         }
         Call::SettingsGet => Answer::Settings(settings(ctx).await),
@@ -634,8 +597,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             resolve,
         } => {
             let pr = ctx.reviews.handle(&ctx.dova, &dir, pr).await;
-            pulls::reply(&ctx.dova, &dir, &pr, thread, &text, resolve).await?;
-            Answer::Done
+            done(pulls::reply(&ctx.dova, &dir, &pr, thread, &text, resolve).await)?
         }
         Call::PullResolve {
             dir,
@@ -644,8 +606,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             status,
         } => {
             let pr = ctx.reviews.handle(&ctx.dova, &dir, pr).await;
-            pulls::resolve(&ctx.dova, &dir, &pr, thread, &status).await?;
-            Answer::Done
+            done(pulls::resolve(&ctx.dova, &dir, &pr, thread, &status).await)?
         }
         Call::PullBefore { dir } => Answer::Before(pulls::before(&ctx.dova, &dir).await?),
         Call::PullCreate {
@@ -654,10 +615,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             body,
             draft,
         } => Answer::Created(pulls::create(&ctx.dova, &dir, &title, &body, draft).await?),
-        Call::PullLink { dir, ids } => {
-            pulls::link(&ctx.dova, &dir, &ids).await?;
-            Answer::Done
-        }
+        Call::PullLink { dir, ids } => done(pulls::link(&ctx.dova, &dir, &ids).await)?,
         Call::PullsTeams => Answer::Teams {
             teams: ctx
                 .pulls
@@ -710,26 +668,11 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             asked: Vec::new(),
             searched: Vec::new(),
         },
-        Call::PullsList { quick: true } => Answer::Pulls {
-            rows: ctx
-                .pulls
-                .mine(
-                    &ctx.dova,
-                    &ctx.reviews,
-                    ctx.codespaces.all(),
-                    &ctx.places.found().await,
-                    ctx.places.organizations().as_deref(),
-                )
-                .await?,
-            asked: Vec::new(),
-            searched: Vec::new(),
-        },
-        Call::PullsList { quick: false } => {
+        Call::PullsList => {
             let (rows, asked, searched) = ctx
                 .pulls
                 .list(
                     &ctx.dova,
-                    &ctx.reviews,
                     ctx.codespaces.all(),
                     &ctx.places.found().await,
                     ctx.places.organizations().as_deref(),
@@ -742,10 +685,7 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             }
         }
         Call::ConversationAnswer { id, ask, answer } => {
-            ctx.conversations
-                .answer(&id, &ask, answer.as_deref())
-                .await?;
-            Answer::Done
+            done(ctx.conversations.answer(&id, &ask, answer.as_deref()).await)?
         }
         Call::LogRead { after } => {
             let (text, end, running, file) = log::read(after);

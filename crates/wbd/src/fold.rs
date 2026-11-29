@@ -83,20 +83,8 @@ impl Folded {
 
     pub fn apply(&mut self, update: Update, now: u64) {
         match update {
-            Update::Text(more) => match self.entries.last_mut() {
-                Some(Entry::Text { text }) => {
-                    text.push_str(&more);
-                    self.changed.insert(self.entries.len() - 1);
-                }
-                _ => self.push(Entry::Text { text: more }),
-            },
-            Update::Thinking(more) => match self.entries.last_mut() {
-                Some(Entry::Thinking { text }) => {
-                    text.push_str(&more);
-                    self.changed.insert(self.entries.len() - 1);
-                }
-                _ => self.push(Entry::Thinking { text: more }),
-            },
+            Update::Text(more) => self.said(more, false),
+            Update::Thinking(more) => self.said(more, true),
             Update::ToolStart { id, name, input } => {
                 let (title, diff) = describe(&input);
                 let tool = Tool {
@@ -192,6 +180,19 @@ impl Folded {
     fn push(&mut self, entry: Entry) {
         self.entries.push(entry);
         self.changed.insert(self.entries.len() - 1);
+    }
+
+    /// More of what the agent says, or thinks: put on the end of the last entry when it is
+    /// the same, or else a new one.
+    fn said(&mut self, more: String, thinking: bool) {
+        match (self.entries.last_mut(), thinking) {
+            (Some(Entry::Text { text }), false) | (Some(Entry::Thinking { text }), true) => {
+                text.push_str(&more);
+                self.changed.insert(self.entries.len() - 1);
+            }
+            (_, false) => self.push(Entry::Text { text: more }),
+            (_, true) => self.push(Entry::Thinking { text: more }),
+        }
     }
 
     fn tool(&self, id: &str) -> Option<usize> {

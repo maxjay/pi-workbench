@@ -1241,8 +1241,7 @@ button.dl-num {
   color-scheme: dark;
 }
 
-.field-row:hover .field-input,
-.field-input:focus {
+.field-row:hover .field-input {
   border-bottom-color: var(--line);
 }
 

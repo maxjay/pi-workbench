@@ -4,7 +4,7 @@
 // The same thing has the same colour wherever its number is written.
 
 /** A colour for a kind of thing. */
-export const hue = (degrees: number) => `light-dark(oklch(0.7 0.17 ${degrees}), oklch(0.8 0.15 ${degrees}))`;
+const hue = (degrees: number) => `light-dark(oklch(0.7 0.17 ${degrees}), oklch(0.8 0.15 ${degrees}))`;
 
 /** The hues that mean nothing else here. Not red, orange, yellow, green or the blue of threads: those say something. */
 const FREE = [330, 280, 210, 170, 300, 190];

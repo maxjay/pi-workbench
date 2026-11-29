@@ -4,14 +4,15 @@
 //! are the ones the type's form has in Azure DevOps.
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use ts_rs::TS;
 
 use crate::{Comment, WorkItemRef};
 
 /// One of your tickets, as Home lists it.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct TicketRow {
     #[serde(flatten)]
     pub item: WorkItemRef,
@@ -21,11 +22,10 @@ pub struct TicketRow {
 }
 
 /// A ticket, with everything its tab shows.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Ticket {
-    #[ts(type = "number")]
     pub id: u64,
     pub title: String,
     /// `Bug`, `Task`, `User Story` and so on.
@@ -54,7 +54,6 @@ pub struct Ticket {
     /// Its discussion, the oldest first.
     pub comments: Vec<Comment>,
     /// The pull requests linked to it, by number.
-    #[ts(type = "Array<number>")]
     pub pulls: Vec<u64>,
     /// The branches linked to it.
     pub branches: Vec<String>,
@@ -63,8 +62,8 @@ pub struct Ticket {
 }
 
 /// A part of a ticket's text.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Part {
     /// The field it is kept in, by Azure DevOps' own name: `System.Description`.
     pub field: String,
@@ -81,8 +80,8 @@ pub struct Part {
 }
 
 /// A part of a ticket's text, as it is written back.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct PartEdit {
     pub field: String,
     /// What was written, as Markdown.
@@ -92,8 +91,8 @@ pub struct PartEdit {
 }
 
 /// One field of a ticket's form.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Field {
     /// Azure DevOps' own name for it: `Microsoft.VSTS.Common.Priority`.
     pub field: String,
@@ -106,9 +105,9 @@ pub struct Field {
 }
 
 /// How a field is changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum FieldKind {
     Text,
     Number,
@@ -120,9 +119,9 @@ pub enum FieldKind {
 }
 
 /// A ticket under another one.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Child {
     #[serde(flatten)]
     pub item: WorkItemRef,
@@ -132,8 +131,8 @@ pub struct Child {
     pub task: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct TicketState {
     pub name: String,
     /// Where the state stands, in Azure DevOps' own words: `Proposed`,

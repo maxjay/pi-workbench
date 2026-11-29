@@ -14,13 +14,14 @@
 // there is nothing to list, it says what was asked and what was not.
 
 import { createMemo, createSignal, For, type JSX, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
-import { createStore } from 'solid-js/store';
+import { count } from '../../components/count';
 import { pullHue } from '../../components/hues';
 import { openFolderDialog } from '../../components/OpenFolder';
 import { openUrl } from '../../components/open';
 import { DaemonError } from '../../daemon';
 import type { PullRow } from '../../protocol/PullRow';
 import { health, recheck } from '../../state/health';
+import { persistedStore } from '../../state/persisted';
 import {
   asked,
   filter,
@@ -59,20 +60,9 @@ function Run(props: { command: string; onDone: () => void }) {
 }
 
 /** The repos you shut, in either list. Kept in the window's own storage. */
-const [shut, setShut] = createStore<Record<string, boolean>>(
-  (() => {
-    try {
-      return JSON.parse(localStorage.getItem('pulls-shut') ?? '{}') ?? {};
-    } catch {
-      return {};
-    }
-  })(),
-);
+const [shut, setShut] = persistedStore<Record<string, boolean>>('pulls-shut', {});
 
-function toggle(key: string) {
-  setShut(key, !shut[key]);
-  localStorage.setItem('pulls-shut', JSON.stringify(shut));
-}
+const toggle = (key: string) => setShut(key, !shut[key]);
 
 interface Group {
   key: string;
@@ -148,7 +138,7 @@ function Table(props: { list: 'yours' | 'review'; rows: PullRow[]; facts: (row: 
 /** One of yours: its latest check, and how many threads are open. */
 function yoursFacts(row: PullRow) {
   const check = () => (row.check ? (row.check.result ?? 'running') : '');
-  const threads = () => (row.openThreads === 1 ? '1 thread' : `${row.openThreads} threads`);
+  const threads = () => count(row.openThreads, 'thread', 'threads');
   return (
     <>
       <span data-state={check()}>{check() === 'succeeded' ? 'passed' : check()}</span>
@@ -157,19 +147,14 @@ function yoursFacts(row: PullRow) {
   );
 }
 
-/** One to review: who opened it, and your vote. The team is said when you were asked through one. */
+/** One to review: who opened it, and your vote. */
 function reviewFacts(row: PullRow) {
   const vote = () => (row.review ? (row.review.vote === 'none' ? 'no vote' : row.review.vote) : 'not asked');
   const quiet = () => !row.review || row.review.vote === 'none';
   return (
     <>
       <span class="dim">{row.author}</span>
-      <span
-        classList={{ dim: quiet() }}
-        title={row.review?.team ? `Asked through ${row.review.team}` : undefined}
-      >
-        {vote()}
-      </span>
+      <span classList={{ dim: quiet() }}>{vote()}</span>
     </>
   );
 }
@@ -179,13 +164,14 @@ function ToReview() {
   const rows = () => (any() ? (toReview.latest ?? []) : []);
   /** What is chosen, in a few words: "3 people, 2 repos". */
   const chosen = () => {
-    const count = (n: number, one: string, many: string) => (n === 0 ? [] : [`${n} ${n === 1 ? one : many}`]);
     const projects = filter().repos.filter((pick) => pick.repo === null).length;
     return [
-      ...count(filter().people.length, 'person', 'people'),
-      ...count(filter().repos.length - projects, 'repo', 'repos'),
-      ...count(projects, 'project', 'projects'),
-    ].join(', ');
+      count(filter().people.length, 'person', 'people'),
+      count(filter().repos.length - projects, 'repo', 'repos'),
+      count(projects, 'project', 'projects'),
+    ]
+      .filter((said) => !said.startsWith('0 '))
+      .join(', ');
   };
   /** Where was looked, for when nothing was found. */
   const where = () => {

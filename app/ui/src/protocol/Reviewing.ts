@@ -8,8 +8,4 @@ export type Reviewing = {
  * Your vote, in dova's word: `none`, `approved`, `approved with suggestions`,
  * `waiting for author`, `rejected`.
  */
-vote: string, 
-/**
- * The team of yours that was asked, when it was a team and not you by name.
- */
-team: string | null, };
+vote: string, };

@@ -3,14 +3,15 @@
 //! dova's live view of the pull request, and made again each time that changes.
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use ts_rs::TS;
 
 use crate::{Comment, PullRequest, WorkItemRef};
 
 /// Everything the pull request's tab shows.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Review {
     pub pr: PullRequest,
     pub author: String,
@@ -31,9 +32,9 @@ pub struct Review {
     pub head: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Reviewer {
     pub name: String,
     /// 10 approved, 5 approved with suggestions, 0 no vote, -5 waiting for
@@ -43,11 +44,10 @@ pub struct Reviewer {
 }
 
 /// A review thread, with everything said in it.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Thread {
-    #[ts(type = "number")]
     pub id: u64,
     /// Azure DevOps' own word: `active`, `fixed`, `wontFix`, `closed`, `byDesign`, `pending`.
     pub status: String,
@@ -59,8 +59,8 @@ pub struct Thread {
 }
 
 /// Lines of a file in a pull request, as they are after its latest push.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Place {
     /// Relative to the repository, with no slash in front.
     pub file: String,
@@ -75,9 +75,9 @@ pub struct Place {
     pub outdated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct ChangedFile {
     /// Relative to the repository, with no slash in front.
     pub path: String,
@@ -100,9 +100,9 @@ pub struct ChangedFile {
     pub loaded: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum FileChange {
     Added,
     Edited,
@@ -111,8 +111,8 @@ pub enum FileChange {
 }
 
 /// One line of a file's diff. A line that didn't change has both numbers.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct DiffLine {
     pub kind: DiffKind,
     pub old: Option<u32>,
@@ -120,9 +120,9 @@ pub struct DiffLine {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum DiffKind {
     Context,
     Added,
@@ -130,9 +130,9 @@ pub enum DiffKind {
 }
 
 /// What you can do to a pull request as a whole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum PullTo {
     /// Merges it now: squashed, the branch deleted, its work items closed.
     Complete,
@@ -146,11 +146,10 @@ pub enum PullTo {
 }
 
 /// A pipeline run on a pull request's branch.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct CheckRun {
-    #[ts(type = "number")]
     pub id: u64,
     /// The pipeline's name.
     pub name: String,
@@ -169,9 +168,9 @@ pub struct CheckRun {
 }
 
 /// A job of a run, or a step of a job.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Step {
     pub name: String,
     /// True for a job. Its steps follow it.
@@ -183,7 +182,6 @@ pub struct Step {
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
     /// Its log's number in the run, when it left one.
-    #[ts(type = "number | null")]
     pub log: Option<u64>,
     /// What went wrong in it, in the pipeline's own words.
     pub errors: Vec<String>,

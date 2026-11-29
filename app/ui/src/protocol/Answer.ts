@@ -54,7 +54,7 @@ status: GitStatus | null, } | { "kind": "original",
 /**
  * None when the file isn't in the last commit, or isn't text.
  */
-text: string | null, } | { "kind": "terminals", list: Array<Terminal>, } | { "kind": "terminal" } & Terminal | { "kind": "printed", text: string, } | { "kind": "conversations", list: Array<Conversation>, } | { "kind": "conversation" } & ConversationView | { "kind": "offer" } & Offer | { "kind": "pulls", rows: Array<PullRow>, 
+text: string | null, } | { "kind": "terminal" } & Terminal | { "kind": "printed", text: string, } | { "kind": "conversations", list: Array<Conversation>, } | { "kind": "conversation" } & ConversationView | { "kind": "offer" } & Offer | { "kind": "pulls", rows: Array<PullRow>, 
 /**
  * Every folder that was looked at, so an empty list can say why it is empty.
  */

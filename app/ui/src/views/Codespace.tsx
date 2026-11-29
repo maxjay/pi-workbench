@@ -92,7 +92,7 @@ function Page(props: { view: CodespaceView }) {
   };
 
   const adding = createAction(async (clone: string) => {
-    await ask({ method: 'codespace.add', params: { dir: root, clone, branch: null } }, 'done');
+    await ask({ method: 'codespace.add', params: { dir: root, clone } }, 'done');
     await refresh();
   });
   /** Lists your clones, to pick the one to put in. */

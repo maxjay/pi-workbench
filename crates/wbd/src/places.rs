@@ -54,10 +54,7 @@ impl Places {
     /// Reads `settings.json` in `data`. Without it, the folders are the usual ones.
     pub fn new(data: &Path) -> Self {
         let file = data.join("settings.json");
-        let written = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let written = files::read_json(&file);
         Places {
             file,
             written: Mutex::new(written),

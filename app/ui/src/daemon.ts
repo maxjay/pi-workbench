@@ -13,7 +13,7 @@ import type { Event } from './protocol/Event';
 import type { Failure } from './protocol/Failure';
 import type { FailureKind } from './protocol/FailureKind';
 
-export type Status = 'connecting' | 'ready' | 'down';
+type Status = 'connecting' | 'ready' | 'down';
 
 /** A call that got no answer: wbd refused it (then `kind` says why), or wbd went away. */
 export class DaemonError extends Error {

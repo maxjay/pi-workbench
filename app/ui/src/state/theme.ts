@@ -2,11 +2,11 @@
 // machine. System follows Windows. theme.css has the colours of both.
 
 import { createSignal } from 'solid-js';
+import { persisted } from './persisted';
 
 export type Theme = 'system' | 'light' | 'dark';
 
-const kept = localStorage.getItem('theme');
-const [theme, setThemeNow] = createSignal<Theme>(kept === 'light' || kept === 'dark' ? kept : 'system');
+const [theme, keepTheme] = persisted<Theme>('theme', 'system');
 
 export { theme };
 
@@ -17,9 +17,8 @@ export function showTheme() {
 }
 
 export function setTheme(to: Theme) {
-  localStorage.setItem('theme', to);
   // The page changes first, so whoever hears of the change reads the new colours.
-  setThemeNow(to);
+  keepTheme(to);
   showTheme();
   setLight(isLight());
 }

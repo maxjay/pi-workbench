@@ -102,11 +102,12 @@ pub async fn rename(folder: &Path, new: &str) -> Result<Vec<String>, String> {
     Ok(renamed)
 }
 
-/// A folder's own name.
+/// A folder's own name, or the whole path for one without, such as `/`.
 pub fn name_of(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// The clone a name means: the one whose folder is called that, or whose remote ends in it.

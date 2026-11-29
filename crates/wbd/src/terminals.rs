@@ -75,14 +75,6 @@ impl Terminals {
         });
     }
 
-    pub fn list(&self, dir: &Path) -> Vec<Terminal> {
-        self.terms()
-            .iter()
-            .filter(|term| term.cwd.starts_with(dir))
-            .map(|term| term.view())
-            .collect()
-    }
-
     fn terms(&self) -> Vec<Arc<Term>> {
         self.all.lock().expect("not poisoned").clone()
     }
@@ -408,10 +400,10 @@ mod tests {
                 .unwrap()
         );
         assert!(terminals.read(&term.id).unwrap().contains("wb-42"));
-        assert_eq!(terminals.list(dir.path()).len(), 1);
+        assert_eq!(terminals.terms().len(), 1);
 
         terminals.close(&term.id).unwrap();
-        assert!(terminals.list(dir.path()).is_empty());
+        assert!(terminals.terms().is_empty());
         assert!(matches!(
             terminals.input(&term.id, "x"),
             Err(Error::NotFound(_))

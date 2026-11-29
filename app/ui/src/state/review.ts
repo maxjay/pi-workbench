@@ -3,12 +3,12 @@
 // the agent said to each other about its lines and threads, are yours
 // alone: they live in the window's own storage and never go to Azure DevOps.
 
-import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { ask } from '../daemon';
 import type { ChangedFile } from '../protocol/ChangedFile';
 import type { Place } from '../protocol/Place';
 import type { PullTo } from '../protocol/PullTo';
+import { persisted, persistedStore } from './persisted';
 import { refreshPulls, refreshReview } from './pulls';
 
 // What is written to a pull request reaches its tab by itself: dova keeps it up to date.
@@ -55,6 +55,10 @@ export const THREAD_STATES = [
   { status: 'wontFix', label: "Won't fix" },
   { status: 'closed', label: 'Closed' },
 ] as const;
+
+/** What a thread's state is called. By design is not one to set here, but a thread can be in it. */
+export const threadLabel = (status: string) =>
+  status === 'byDesign' ? 'By design' : (THREAD_STATES.find((s) => s.status === status)?.label ?? status);
 
 export async function setThread(dir: string, pr: number, thread: number, status: string) {
   await ask({ method: 'pull.resolve', params: { dir, pr, thread, status } }, 'done');
@@ -124,16 +128,8 @@ export { titles };
 
 export const setTitle = (tab: string, title: string) => setTitles(tab, title);
 
-function stored<T>(key: string, empty: T): T {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? 'null') ?? empty;
-  } catch {
-    return empty;
-  }
-}
-
 /** The files you marked as read: for each pull request, each path's mark when you did. */
-const [viewed, setViewed] = createStore<Record<string, Record<string, string>>>(stored('viewed', {}));
+const [viewed, setViewed] = persistedStore<Record<string, Record<string, string>>>('viewed', {});
 
 /** A file is read while it is still the change you marked. A push that changes it unmarks it. */
 export const isViewed = (pull: string, file: ChangedFile) =>
@@ -141,34 +137,24 @@ export const isViewed = (pull: string, file: ChangedFile) =>
 
 export function markViewed(pull: string, files: ChangedFile[], yes: boolean) {
   // A file whose changes were not asked for yet has no mark to keep.
-  for (const file of files) if (file.loaded) setViewed(pull, { [file.path]: yes ? file.mark : undefined });
-  localStorage.setItem('viewed', JSON.stringify(viewed));
+  const marks = files.filter((file) => file.loaded).map((file) => [file.path, yes ? file.mark : undefined]);
+  setViewed(pull, Object.fromEntries(marks));
 }
 
 /** How the file list is cut down, in every pull request: what to leave out, and only what is unread. */
-const [filter, setFilterNow] = createStore<{ exclude: string; unread: boolean }>(
-  stored('review-filter', { exclude: '', unread: false }),
-);
+const [filter, setFilter] = persistedStore('files-filter', { exclude: '', unread: false });
 
-export { filter };
-
-export function setFilter(next: Partial<{ exclude: string; unread: boolean }>) {
-  setFilterNow(next);
-  localStorage.setItem('review-filter', JSON.stringify(filter));
-}
+export { filter, setFilter };
 
 /** Old and new side by side, in every file, until you switch it back. */
-const [split, setSplitNow] = createSignal(localStorage.getItem('review-split') === 'yes');
+const [splitWord, setSplitWord] = persisted('review-split', 'no');
 
-export { split };
+export const split = () => splitWord() === 'yes';
 
-export function setSplit(yes: boolean) {
-  localStorage.setItem('review-split', yes ? 'yes' : 'no');
-  setSplitNow(yes);
-}
+export const setSplit = (yes: boolean) => setSplitWord(yes ? 'yes' : 'no');
 
 /** One thing you or the agent said, for you alone. */
-export interface Said {
+interface Said {
   id: string;
   who: 'you' | 'agent';
   /** When, in milliseconds since 1970. It places the message among a thread's comments. */
@@ -217,9 +203,7 @@ function settled(kept: Record<string, Talk[]>) {
   return kept;
 }
 
-const [talks, setTalks] = createStore<Record<string, Talk[]>>(settled(stored('talks', {})));
-
-const keep = () => localStorage.setItem('talks', JSON.stringify(talks));
+const [talks, setTalks] = persistedStore<Record<string, Talk[]>>('talks', {}, settled);
 
 export const talksOf = (pull: string) => talks[pull] ?? [];
 
@@ -228,7 +212,6 @@ export const threadTalk = (pull: string, thread: number) => talksOf(pull).find((
 export function addTalk(pull: string, talk: Omit<Talk, 'id'>): string {
   const id = crypto.randomUUID();
   setTalks(pull, [...talksOf(pull), { ...talk, id }]);
-  keep();
   return id;
 }
 
@@ -239,15 +222,6 @@ export function talkFor(pull: string, thread: number): string {
 
 export function patchTalk(pull: string, id: string, patch: Partial<Talk>) {
   setTalks(pull, (talk) => talk.id === id, patch);
-  keep();
-}
-
-export function dropTalk(pull: string, id: string) {
-  setTalks(
-    pull,
-    talksOf(pull).filter((talk) => talk.id !== id),
-  );
-  keep();
 }
 
 /** Drops the talks that `gone` picks. */
@@ -256,7 +230,6 @@ export function dropTalks(pull: string, gone: (talk: Talk) => boolean) {
     pull,
     talksOf(pull).filter((talk) => !gone(talk)),
   );
-  keep();
 }
 
 export function say(pull: string, id: string, said: Omit<Said, 'id' | 'at'>): string {
@@ -267,7 +240,6 @@ export function say(pull: string, id: string, said: Omit<Said, 'id' | 'at'>): st
     'said',
     (list) => [...list, one],
   );
-  keep();
   return one.id;
 }
 
@@ -279,5 +251,4 @@ export function settle(pull: string, id: string, said: string, result: { text?: 
     (one) => one.id === said,
     result,
   );
-  keep();
 }

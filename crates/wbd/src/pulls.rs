@@ -1,16 +1,15 @@
-//! Your pull requests, for Home: asked from dova in each Azure DevOps
-//! organization, with the reason under each one that needs you. And the ones
+//! Your pull requests, for Home: one call to dova for each Azure DevOps
+//! organization, which lists them with their checks and threads. And the ones
 //! of other people that you chose to see, asked from Azure DevOps itself: one
-//! call for each repo, project or person. The organizations are the ones
-//! written in Settings, or the ones your clones are from.
+//! call for each repo, project or person, each a row to open. The
+//! organizations are the ones written in Settings, or the ones your clones are from.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use protocol::{
-    Asked, Codespace, Person, PipelineRun, PullBefore, PullRequest, PullRow, PullView, RepoName,
-    RepoPick, Reviewing, Team, ThreadSummary, WorkItemRef,
+    Asked, Codespace, Person, PullBefore, PullRequest, PullRow, PullView, RepoName, RepoPick,
+    Reviewing, Team,
 };
 use serde_json::{Value, json};
 
@@ -29,23 +28,7 @@ pub struct Pulls {
     members: Mutex<HashMap<String, Vec<Person>>>,
     /// Every repo of an organization, by organization. Asked once: the search reads from it.
     repos: Mutex<HashMap<String, Vec<RepoName>>>,
-    /// Your pull requests as they were last listed in full.
-    listed: Mutex<Option<Listed>>,
 }
-
-/// Your pull requests as they were listed in full: when, what Azure DevOps' own list of them
-/// said then, the rows, and the projects that were asked.
-#[derive(Clone)]
-struct Listed {
-    when: Instant,
-    said: String,
-    rows: Vec<PullRow>,
-    searched: Vec<String>,
-}
-
-/// The full list is made again after this long, even when Azure DevOps' own list of your
-/// pull requests is as it was: a check that finished or a new thread does not show there.
-const LISTED: Duration = Duration::from_secs(300);
 
 /// Whose pull requests to list, and in which repos.
 pub struct Chosen<'a> {
@@ -165,132 +148,27 @@ fn one_each(clones: &[Clone]) -> Vec<&Clone> {
 }
 
 impl Pulls {
-    /// The pull requests you opened, as Azure DevOps' own list has them: one request to each
-    /// organization a codespace is cloned from, whatever number of projects they are in. They
-    /// come without a check and threads, which take requests for each one.
-    pub async fn mine(
-        &self,
-        dova: &Dova,
-        reviews: &Reviews,
-        codespaces: Vec<Codespace>,
-        found: &[Found],
-        written: Option<&[String]>,
-    ) -> Result<Vec<PullRow>, Error> {
-        let (clones, _) = clones(codespaces, found).await;
-        let mut rows = Vec::new();
-        for org in asked(written, &clones) {
-            let cwd = &org.place;
-            let me = reviews.me(dova, cwd).await?;
-            let site = org.site.clone();
-            // A path that starts with a slash is asked of the organization, not of the folder's project.
-            let path = format!(
-                "/_apis/git/pullrequests?searchCriteria.creatorId={me}&searchCriteria.status=active&$top=500&api-version=7.1"
-            );
-            let found = dova.call("api", cwd, json!({ "path": path })).await?;
-            for pull in found["value"].as_array().into_iter().flatten() {
-                let Some(mut row) = review_row(pull, &site, &me, &[]) else {
-                    continue;
-                };
-                // The ones you opened are listed as yours, even where you are a reviewer too.
-                row.review = None;
-                row.codespace = home(&clones, &row).or_else(|| Some(org.place.clone()));
-                rows.push(row);
-            }
-        }
-        Ok(rows)
-    }
-
-    /// The pull requests you opened, each with its check and how many threads are open, in
-    /// the whole of each organization a codespace is cloned from: its other projects
-    /// too. With them, every folder that was looked at and every project that was asked, so
-    /// an empty list can say why. This takes requests for each pull request.
+    /// The pull requests you opened, each with its check and how many threads are open: one
+    /// call to dova for each organization, which searches all of it. With them, every folder
+    /// that was looked at and every organization that was asked, so an empty list can say why.
     pub async fn list(
         &self,
         dova: &Dova,
-        reviews: &Reviews,
         codespaces: Vec<Codespace>,
         found: &[Found],
         written: Option<&[String]>,
     ) -> Result<(Vec<PullRow>, Vec<Asked>, Vec<String>), Error> {
         let (clones, looked) = clones(codespaces, found).await;
-        let orgs = asked(written, &clones);
-        // One request to each organization says which pull requests are yours and where each
-        // stands. While that is as it was, the rows last listed are given again: listing them
-        // in full takes three requests for each pull request.
-        let mut opened = Vec::new();
-        for org in &orgs {
-            opened.push(opened_by_you(dova, reviews, &org.place).await);
+        let (mut rows, mut searched) = (Vec::new(), Vec::new());
+        for org in asked(written, &clones) {
+            let listed = dova.call("pr.list", &org.place, json!({ "global": true }));
+            let listed: Vec<PullRow> = shape(listed.await?)?;
+            for mut row in listed {
+                row.codespace = home(&clones, &row).or_else(|| Some(org.place.clone()));
+                rows.push(row);
+            }
+            searched.push(org.place.trim_start_matches('@').to_string());
         }
-        let now = said(&opened);
-        let listed = self.listed.lock().expect("not poisoned").clone();
-        if let Some(mut listed) = listed
-            && listed.when.elapsed() < LISTED
-            && listed.said == now
-        {
-            // A repo may have been cloned since.
-            for row in &mut listed.rows {
-                if let Some(key) = home(&clones, row) {
-                    row.codespace = Some(key);
-                }
-            }
-            return Ok((listed.rows, looked, listed.searched));
-        }
-        let mut rows: Vec<PullRow> = Vec::new();
-        let mut searched = Vec::new();
-        for (org, opened) in orgs.iter().zip(&opened) {
-            let cwd = &org.place;
-            // The projects of the folders open here, which must answer, and then every other
-            // project that has a pull request of yours, found by asking the organization.
-            let mut projects: Vec<(String, bool)> = Vec::new();
-            for open in clones
-                .iter()
-                .filter(|other| whole(&other.project).eq_ignore_ascii_case(&org.place))
-            {
-                let name = project_name(&open.project);
-                if !projects
-                    .iter()
-                    .any(|(known, _)| known.eq_ignore_ascii_case(&name))
-                {
-                    projects.push((name, true));
-                }
-            }
-            for name in projects_in(opened.as_ref()) {
-                if !projects
-                    .iter()
-                    .any(|(known, _)| known.eq_ignore_ascii_case(&name))
-                {
-                    projects.push((name, false));
-                }
-            }
-
-            for (project, must) in projects {
-                let asked = json!({ "project": project, "review": false });
-                let listed = match dova.call("pr.list", cwd, asked).await {
-                    Ok(listed) => listed,
-                    Err(err) if must => return Err(err),
-                    // A project found by the search that will not list is left out.
-                    Err(_) => continue,
-                };
-                let listed: Vec<PullRow> = serde_json::from_value(listed)
-                    .map_err(|err| Error::Dova(format!("couldn't read dova's list: {err}")))?;
-                for mut row in listed {
-                    if rows.iter().any(|known| known.pr.id == row.pr.id) {
-                        continue;
-                    }
-                    // The ones you opened are listed as yours, even where you are a reviewer too.
-                    row.review = None;
-                    row.codespace = home(&clones, &row).or_else(|| Some(org.place.clone()));
-                    rows.push(row);
-                }
-                searched.push(project);
-            }
-        }
-        *self.listed.lock().expect("not poisoned") = Some(Listed {
-            when: Instant::now(),
-            said: now,
-            rows: rows.clone(),
-            searched: searched.clone(),
-        });
         Ok((rows, looked, searched))
     }
 
@@ -298,8 +176,8 @@ impl Pulls {
     /// and the ones opened by `people`, who are given by their accounts. With `both`, and
     /// with repos and people both given, only the ones by one of the people in one of the
     /// repos. One call for each repo, project or person, in each organization a codespace is
-    /// cloned from; nothing else is asked for. The rows come without a check and threads.
-    /// Each says whether you or a team you are in is a reviewer, and those come first.
+    /// cloned from; nothing else is asked for. Each row is a pull request to open, with who
+    /// opened it and your vote when you are a reviewer. Those you review come first.
     pub async fn chosen(
         &self,
         dova: &Dova,
@@ -346,7 +224,6 @@ impl Pulls {
             let cwd = &org.place;
             let me = reviews.me(dova, cwd).await?;
             let site = org.site.clone();
-            let teams = self.teams(dova, cwd, &site).await;
             for path in &paths {
                 let path = format!("{path}searchCriteria.status=active&$top=500&api-version=7.1");
                 let found = match dova.call("api", cwd, json!({ "path": path })).await {
@@ -361,7 +238,7 @@ impl Pulls {
                     if pull["createdBy"]["id"].as_str() == Some(me.as_str()) {
                         continue;
                     }
-                    let Some(mut row) = review_row(pull, &site, &me, &teams) else {
+                    let Some(mut row) = review_row(pull, &site, &me) else {
                         continue;
                     };
                     if narrow && !repos.iter().any(|pick| in_repo(pick, &row)) {
@@ -546,30 +423,8 @@ impl Pulls {
 
 /// A folder's branch and its pull request: dova's `status`. With `pr`, that
 /// pull request and the runs on its branch, whatever the folder is on.
-pub async fn status(dova: &Dova, dir: &str, pr: Option<u64>) -> Result<PullView, Error> {
-    let Some(pr) = pr else {
-        return shape(dova.call("status", dir, json!({})).await?);
-    };
-    let view = dova
-        .call("pr.view", dir, json!({ "idOrUrl": pr.to_string() }))
-        .await?;
-    let request: PullRequest = shape(view.clone())?;
-    let runs = dova
-        .call(
-            "pipeline.list",
-            dir,
-            json!({ "branch": request.source_branch }),
-        )
-        .await?;
-    Ok(PullView {
-        branch: git::status(std::path::Path::new(dir))
-            .await
-            .map(|status| status.summary.branch),
-        work_items: shape::<Vec<WorkItemRef>>(view["workItems"].clone())?,
-        threads: shape::<Vec<ThreadSummary>>(view["threads"].clone())?,
-        runs: shape::<Vec<PipelineRun>>(runs["runs"].clone())?,
-        pr: Some(request),
-    })
+pub async fn status(dova: &Dova, dir: &str) -> Result<PullView, Error> {
+    shape(dova.call("status", dir, json!({})).await?)
 }
 
 /// Answers a thread. With `resolve`, the same call resolves it.
@@ -631,54 +486,6 @@ fn shape<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Error> {
         .map_err(|err| Error::Dova(format!("couldn't read what dova said: {err}")))
 }
 
-/// The open pull requests you opened, anywhere in the organization at `cwd`, as Azure
-/// DevOps' own list has them: one request. Nothing when the organization will not say.
-async fn opened_by_you(dova: &Dova, reviews: &Reviews, cwd: &str) -> Option<Value> {
-    let me = reviews.me(dova, cwd).await.ok()?;
-    // A path that starts with a slash is asked of the organization, not of a project.
-    let path = format!(
-        "/_apis/git/pullrequests?searchCriteria.creatorId={me}&searchCriteria.status=active&$top=500&api-version=7.1"
-    );
-    dova.call("api", cwd, json!({ "path": path })).await.ok()
-}
-
-/// The projects that have a pull request in such a list.
-fn projects_in(opened: Option<&Value>) -> Vec<String> {
-    let mut projects: Vec<String> = Vec::new();
-    let pulls = opened.and_then(|opened| opened["value"].as_array());
-    for pull in pulls.into_iter().flatten() {
-        let name = pull["repository"]["project"]["name"].as_str();
-        if let Some(name) = name.filter(|name| !projects.iter().any(|known| known == name)) {
-            projects.push(name.to_string());
-        }
-    }
-    projects
-}
-
-/// What such lists say, as one text to compare: each pull request with its last commit,
-/// where it stands and its title. A list that could not be asked for says so.
-fn said(lists: &[Option<Value>]) -> String {
-    let mut said = String::new();
-    for list in lists {
-        let Some(list) = list else {
-            said.push_str("not said;");
-            continue;
-        };
-        for pull in list["value"].as_array().into_iter().flatten() {
-            said.push_str(&format!(
-                "{} {} {} {} {};",
-                pull["pullRequestId"],
-                pull["lastMergeSourceCommit"]["commitId"],
-                pull["status"],
-                pull["isDraft"],
-                pull["title"]
-            ));
-        }
-        said.push('|');
-    }
-    said
-}
-
 /// Whether a row is in a repo you chose.
 fn in_repo(pick: &RepoPick, row: &PullRow) -> bool {
     pick.project.eq_ignore_ascii_case(&row.pr.project)
@@ -688,9 +495,9 @@ fn in_repo(pick: &RepoPick, row: &PullRow) -> bool {
             .is_none_or(|repo| repo.eq_ignore_ascii_case(&row.pr.repo))
 }
 
-/// Someone else's pull request, from Azure DevOps' own list: who opened it, and how you stand
-/// on it when you or one of `teams`, the teams you are in, is a reviewer of it.
-fn review_row(pull: &Value, site: &str, me: &str, teams: &[Mine]) -> Option<PullRow> {
+/// Someone else's pull request, from Azure DevOps' own list: who opened it, and your vote when
+/// you are a reviewer of it.
+fn review_row(pull: &Value, site: &str, me: &str) -> Option<PullRow> {
     let id = pull["pullRequestId"].as_u64()?;
     let repo = pull["repository"]["name"].as_str()?;
     let project = pull["repository"]["project"]["name"].as_str()?;
@@ -698,15 +505,11 @@ fn review_row(pull: &Value, site: &str, me: &str, teams: &[Mine]) -> Option<Pull
         let full = pull[name].as_str().unwrap_or_default();
         full.strip_prefix("refs/heads/").unwrap_or(full).to_string()
     };
-    let reviewer = |id: &str| {
-        pull["reviewers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|reviewer| reviewer["id"].as_str() == Some(id))
-    };
-    let mine = reviewer(me);
-    let team = teams.iter().find(|team| reviewer(&team.id).is_some());
+    let mine = pull["reviewers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|reviewer| reviewer["id"].as_str() == Some(me));
     let vote = match mine.and_then(|reviewer| reviewer["vote"].as_i64()) {
         Some(10) => "approved",
         Some(5) => "approved with suggestions",
@@ -733,14 +536,7 @@ fn review_row(pull: &Value, site: &str, me: &str, teams: &[Mine]) -> Option<Pull
         author: pull["createdBy"]["displayName"]
             .as_str()
             .map(str::to_string),
-        author_id: pull["createdBy"]["id"].as_str().map(str::to_string),
-        // Asked by name counts first: the team is said only when it alone was asked.
-        review: (mine.is_some() || team.is_some()).then(|| Reviewing {
-            vote: vote.into(),
-            team: team
-                .filter(|_| mine.is_none())
-                .map(|team| team.name.clone()),
-        }),
+        review: mine.map(|_| Reviewing { vote: vote.into() }),
     })
 }
 
@@ -995,7 +791,6 @@ mod tests {
             open_threads: 0,
             codespace: None,
             author: None,
-            author_id: None,
             review: None,
         };
         assert_eq!(
@@ -1021,19 +816,10 @@ mod tests {
         })
     }
 
-    fn payments() -> Vec<Mine> {
-        vec![Mine {
-            id: "team".into(),
-            name: "Payments".into(),
-            project: "Shop Front".into(),
-        }]
-    }
-
     #[test]
     fn reads_a_row_from_azures_own_list() {
         let pull = listed(json!([{ "id": "me", "vote": -5 }, { "id": "team", "vote": 0 }]));
-        let row =
-            review_row(&pull, "https://dev.azure.com/contoso", "me", &payments()).expect("a row");
+        let row = review_row(&pull, "https://dev.azure.com/contoso", "me").expect("a row");
         assert_eq!(row.pr.id, 7);
         assert_eq!(row.pr.source_branch, "feature/thing");
         assert_eq!(row.pr.target_branch, "main");
@@ -1043,29 +829,18 @@ mod tests {
             "https://dev.azure.com/contoso/Shop%20Front/_git/Web%20Shop/pullrequest/7"
         );
         assert_eq!(row.author.as_deref(), Some("Ann Lee"));
-        assert_eq!(row.author_id.as_deref(), Some("ann"));
-        let review = row.review.expect("how you stand");
-        assert_eq!(review.vote, "waiting for author");
-        assert_eq!(review.team, None);
-    }
+        assert_eq!(row.review.expect("your vote").vote, "waiting for author");
 
-    #[test]
-    fn says_how_you_stand_only_when_you_or_a_team_of_yours_is_a_reviewer() {
-        let by_team = listed(json!([{ "id": "team", "vote": 0 }]));
-        let row = review_row(&by_team, "https://x", "me", &payments()).expect("a row");
-        let review = row.review.expect("how you stand");
-        assert_eq!(review.vote, "none");
-        assert_eq!(review.team.as_deref(), Some("Payments"));
-
+        // Not a reviewer of it, there is no vote to show.
         let others = listed(json!([{ "id": "someone", "vote": 10 }]));
-        let row = review_row(&others, "https://x", "me", &payments()).expect("a row");
+        let row = review_row(&others, "https://x", "me").expect("a row");
         assert_eq!(row.review, None);
     }
 
     #[test]
     fn knows_a_row_in_a_repo_or_a_project_you_chose() {
         let pull = listed(json!([]));
-        let row = review_row(&pull, "https://x", "me", &[]).expect("a row");
+        let row = review_row(&pull, "https://x", "me").expect("a row");
         let pick = |project: &str, repo: Option<&str>| RepoPick {
             project: project.into(),
             repo: repo.map(str::to_string),

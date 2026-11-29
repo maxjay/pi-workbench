@@ -4,6 +4,7 @@ import { createResource, createSignal } from 'solid-js';
 import { ask, status } from '../daemon';
 import type { PartEdit } from '../protocol/PartEdit';
 import { health } from './health';
+import { persistedStore } from './persisted';
 
 /** What Home's list is narrowed to. Nothing: your own tickets that are not finished. */
 const [words, setWords] = createSignal('');
@@ -25,8 +26,6 @@ const [tickets, { refetch }] = createResource(
 );
 
 export { tickets };
-
-export const refreshTickets = () => refetch();
 
 /** Counts what was changed on a ticket from here, so its tab knows to ask again. */
 const [touched, setTouched] = createSignal(0);
@@ -103,12 +102,9 @@ export const ticketSession = (dir: string, id: number) =>
   ask({ method: 'ticket.session', params: { dir, id } }, 'session');
 
 /** The conversation each ticket's tab last showed, so its session is found again. */
-const sessions: Record<string, string> = JSON.parse(localStorage.getItem('ticket-sessions') ?? '{}');
+const [sessions, setSessions] = persistedStore<Record<string, string | undefined>>('ticket-sessions', {});
 
-export const sessionOf = (ticket: string): string | undefined => sessions[ticket];
+export const sessionOf = (ticket: string) => sessions[ticket];
 
-export function keepSession(ticket: string, conversation: string | undefined) {
-  if (conversation) sessions[ticket] = conversation;
-  else delete sessions[ticket];
-  localStorage.setItem('ticket-sessions', JSON.stringify(sessions));
-}
+export const keepSession = (ticket: string, conversation: string | undefined) =>
+  setSessions(ticket, conversation || undefined);

@@ -21,7 +21,7 @@ export function openPalette(items: Item[], hint: string) {
   setShown({ items, hint });
 }
 
-export const closePalette = () => setShown();
+const closePalette = () => setShown();
 
 /** Rows are capped, as a list of thousands is no use on screen. */
 const MOST = 50;

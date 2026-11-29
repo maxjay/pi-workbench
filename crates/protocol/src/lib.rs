@@ -20,6 +20,7 @@ mod tickets;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+#[cfg(test)]
 use ts_rs::TS;
 
 pub use codespace::*;
@@ -29,9 +30,9 @@ pub use review::*;
 pub use tickets::*;
 
 /// What the page can ask.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(tag = "method", content = "params")]
-#[ts(export)]
 pub enum Call {
     /// What wbd is, and what it found beside it.
     #[serde(rename = "health")]
@@ -63,11 +64,7 @@ pub enum Call {
     /// clone. Its branch is `branch`. Without one it is the codespace's work name, or the
     /// branch the repos already there are on.
     #[serde(rename = "codespace.add")]
-    CodespaceAdd {
-        dir: String,
-        clone: String,
-        branch: Option<String>,
-    },
+    CodespaceAdd { dir: String, clone: String },
 
     /// The folders and files directly inside `dir`, for the tree.
     #[serde(rename = "folder.read")]
@@ -95,9 +92,6 @@ pub enum Call {
     #[serde(rename = "git.original")]
     GitOriginal { path: String },
 
-    /// The terminals that started in `dir` or under it.
-    #[serde(rename = "terminals.list")]
-    TerminalsList { dir: String },
     /// Starts your shell in `cwd`.
     #[serde(rename = "terminal.open")]
     TerminalOpen { cwd: String, cols: u16, rows: u16 },
@@ -155,14 +149,9 @@ pub enum Call {
         answer: Option<String>,
     },
 
-    /// The pull requests you opened, in every project your codespaces are in.
-    /// With `quick`, as Azure DevOps' own list has them, from one request:
-    /// without a check and threads, which take requests for each one.
+    /// The pull requests you opened, in every organization your codespaces are in.
     #[serde(rename = "pulls.list")]
-    PullsList {
-        #[serde(default)]
-        quick: bool,
-    },
+    PullsList,
     /// The open pull requests of other people that you chose to see: the ones
     /// in these repos and projects, and the ones opened by these people, given
     /// by their accounts. With `both`, and with repos and people both given,
@@ -184,23 +173,14 @@ pub enum Call {
     /// their name. A few of each: an organization can have thousands.
     #[serde(rename = "pulls.find")]
     PullsFind { text: String },
-    /// A folder's branch and its pull request. With `pr`, that pull request
-    /// whatever branch the folder is on.
+    /// A folder's branch and its pull request.
     #[serde(rename = "pull.status")]
-    PullStatus {
-        dir: String,
-        #[ts(type = "number | null")]
-        pr: Option<u64>,
-    },
+    PullStatus { dir: String },
     /// A pull request to review: its votes, its threads, and which files it
     /// changes. What changed in a file comes with it only once `pull.files`
     /// asked for that file, so opening costs the same however large it is.
     #[serde(rename = "pull.open")]
-    PullOpen {
-        dir: String,
-        #[ts(type = "number")]
-        pr: u64,
-    },
+    PullOpen { dir: String, pr: u64 },
     /// Stops keeping an opened pull request up to date.
     #[serde(rename = "pull.close")]
     PullClose { subscription: String },
@@ -208,51 +188,34 @@ pub enum Call {
     #[serde(rename = "pull.files")]
     PullFiles {
         dir: String,
-        #[ts(type = "number")]
         pr: u64,
         paths: Vec<String>,
     },
     /// One changed file's diff with every line of the file, not only the changes.
     #[serde(rename = "pull.diff")]
-    PullDiff {
-        dir: String,
-        #[ts(type = "number")]
-        pr: u64,
-        path: String,
-    },
+    PullDiff { dir: String, pr: u64, path: String },
     /// Starts a thread: on lines of a file, or on the whole pull request.
     #[serde(rename = "pull.comment")]
     PullComment {
         dir: String,
-        #[ts(type = "number")]
         pr: u64,
         text: String,
         place: Option<Place>,
     },
     /// Your vote. See `Reviewer.vote` for the numbers.
     #[serde(rename = "pull.vote")]
-    PullVote {
-        dir: String,
-        #[ts(type = "number")]
-        pr: u64,
-        vote: i8,
-    },
+    PullVote { dir: String, pr: u64, vote: i8 },
     /// Changes a pull request's title, its description, or both. What is left out stays as it is.
     #[serde(rename = "pull.edit")]
     PullEdit {
         dir: String,
-        #[ts(type = "number")]
         pr: u64,
         title: Option<String>,
         description: Option<String>,
     },
     /// A pull request's description as it was written: its pictures are the links they are.
     #[serde(rename = "pull.description")]
-    PullDescription {
-        dir: String,
-        #[ts(type = "number")]
-        pr: u64,
-    },
+    PullDescription { dir: String, pr: u64 },
     /// Keeps a picture in a file, so a description can name it and dova can send it.
     /// Answers with the file's path.
     #[serde(rename = "pull.picture")]
@@ -264,57 +227,29 @@ pub enum Call {
     },
     /// Completes, abandons or reopens a pull request, or moves it in or out of draft.
     #[serde(rename = "pull.set")]
-    PullSet {
-        dir: String,
-        #[ts(type = "number")]
-        pr: u64,
-        to: PullTo,
-    },
+    PullSet { dir: String, pr: u64, to: PullTo },
     /// The pipeline runs on a pull request's branch, the newest first.
     #[serde(rename = "pull.checks")]
-    PullChecks {
-        dir: String,
-        #[ts(type = "number")]
-        pr: u64,
-    },
+    PullChecks { dir: String, pr: u64 },
     /// A run's jobs and their steps.
     #[serde(rename = "pull.run")]
-    PullRun {
-        dir: String,
-        #[ts(type = "number")]
-        run: u64,
-    },
+    PullRun { dir: String, run: u64 },
     /// What one step of a run printed.
     #[serde(rename = "pull.steplog")]
-    PullStepLog {
-        dir: String,
-        #[ts(type = "number")]
-        run: u64,
-        #[ts(type = "number")]
-        log: u64,
-    },
+    PullStepLog { dir: String, run: u64, log: u64 },
     /// Runs a run's failed jobs again.
     #[serde(rename = "pull.rerun")]
-    PullRerun {
-        dir: String,
-        #[ts(type = "number")]
-        run: u64,
-    },
+    PullRerun { dir: String, run: u64 },
     /// Your tickets that are not finished. With `words`, every ticket whose title has them.
     #[serde(rename = "tickets.list")]
     TicketsList { words: String },
     /// A ticket, with what it is linked to and the states it can move to.
     #[serde(rename = "ticket.open")]
-    TicketOpen {
-        dir: String,
-        #[ts(type = "number")]
-        id: u64,
-    },
+    TicketOpen { dir: String, id: u64 },
     /// Moves a ticket to a state, or assigns it to you (`mine`) or to nobody.
     #[serde(rename = "ticket.set")]
     TicketSet {
         dir: String,
-        #[ts(type = "number")]
         id: u64,
         state: Option<String>,
         mine: Option<bool>,
@@ -323,7 +258,6 @@ pub enum Call {
     #[serde(rename = "ticket.edit")]
     TicketEdit {
         dir: String,
-        #[ts(type = "number")]
         id: u64,
         title: Option<String>,
         parts: Vec<PartEdit>,
@@ -332,44 +266,22 @@ pub enum Call {
     #[serde(rename = "ticket.field")]
     TicketField {
         dir: String,
-        #[ts(type = "number")]
         id: u64,
         field: String,
         value: Option<String>,
     },
     /// Files a ticket under another one, of the type that goes under it.
     #[serde(rename = "ticket.child")]
-    TicketChild {
-        dir: String,
-        #[ts(type = "number")]
-        id: u64,
-        title: String,
-    },
+    TicketChild { dir: String, id: u64, title: String },
     /// Takes a ticket out from under another one. Neither is deleted.
     #[serde(rename = "ticket.unlink")]
-    TicketUnlink {
-        dir: String,
-        #[ts(type = "number")]
-        id: u64,
-        #[ts(type = "number")]
-        child: u64,
-    },
+    TicketUnlink { dir: String, id: u64, child: u64 },
     /// Ticks a ticket off, or takes the tick back.
     #[serde(rename = "ticket.done")]
-    TicketDone {
-        dir: String,
-        #[ts(type = "number")]
-        id: u64,
-        done: bool,
-    },
+    TicketDone { dir: String, id: u64, done: bool },
     /// Says something in a ticket's discussion.
     #[serde(rename = "ticket.comment")]
-    TicketComment {
-        dir: String,
-        #[ts(type = "number")]
-        id: u64,
-        text: String,
-    },
+    TicketComment { dir: String, id: u64, text: String },
     /// Files a ticket of a type, such as `Bug` or `Task`, in the folder's project.
     #[serde(rename = "ticket.create")]
     TicketCreate {
@@ -382,27 +294,15 @@ pub enum Call {
     /// Starts work on a ticket in a folder: a new branch from the repo's
     /// main one, linked to the ticket, and the ticket assigned to you.
     #[serde(rename = "ticket.start")]
-    TicketStart {
-        dir: String,
-        #[ts(type = "number")]
-        id: u64,
-    },
+    TicketStart { dir: String, id: u64 },
     /// What to tell the agent about a ticket. It works in the folder asked from.
     #[serde(rename = "ticket.session")]
-    TicketSession {
-        dir: String,
-        #[ts(type = "number")]
-        id: u64,
-    },
+    TicketSession { dir: String, id: u64 },
     /// Where the agent's folder for a pull request is, or will be, in the workbench's own
     /// folder: a separate checkout of its branch when a clone of its repo is here, or else
     /// a folder with nothing in it. Asking makes nothing.
     #[serde(rename = "pull.place")]
-    PullPlace {
-        dir: String,
-        #[ts(type = "number")]
-        pr: u64,
-    },
+    PullPlace { dir: String, pr: u64 },
     /// Removes the checkouts of pull requests that were completed or
     /// abandoned. One that holds work that was not committed or not pushed
     /// is kept.
@@ -429,7 +329,6 @@ pub enum Call {
     #[serde(rename = "pull.session")]
     PullSession {
         dir: String,
-        #[ts(type = "number")]
         pr: u64,
         #[serde(default)]
         clone: bool,
@@ -438,9 +337,7 @@ pub enum Call {
     #[serde(rename = "pull.reply")]
     PullReply {
         dir: String,
-        #[ts(type = "number")]
         pr: u64,
-        #[ts(type = "number")]
         thread: u64,
         text: String,
         resolve: bool,
@@ -449,9 +346,7 @@ pub enum Call {
     #[serde(rename = "pull.resolve")]
     PullResolve {
         dir: String,
-        #[ts(type = "number")]
         pr: u64,
-        #[ts(type = "number")]
         thread: u64,
         status: String,
     },
@@ -468,18 +363,11 @@ pub enum Call {
     },
     /// Links work items to a folder's branch, so its pull request carries them.
     #[serde(rename = "pull.link")]
-    PullLink {
-        dir: String,
-        #[ts(type = "Array<number>")]
-        ids: Vec<u64>,
-    },
+    PullLink { dir: String, ids: Vec<u64> },
     /// What wbd wrote to its log file after byte `after`, the `end` an earlier answer gave,
     /// and what runs now. 0 asks for the end of the file.
     #[serde(rename = "log.read")]
-    LogRead {
-        #[ts(type = "number")]
-        after: u64,
-    },
+    LogRead { after: u64 },
 }
 
 /// A call, with the id its answer will carry.
@@ -492,9 +380,9 @@ pub struct Request {
 
 /// What wbd answers. `kind` says which, so the page can check it got the
 /// answer it asked for.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export)]
 pub enum Answer {
     /// The call did what it was asked and has nothing to say.
     Done,
@@ -521,12 +409,10 @@ pub enum Answer {
     File(FileView),
     Saved {
         /// When the saved file last changed, in milliseconds since 1970.
-        #[ts(type = "number")]
         modified: u64,
     },
     Stat {
         /// One per path asked, in order. 0 for a file that is gone.
-        #[ts(type = "Array<number>")]
         modified: Vec<u64>,
     },
     Git {
@@ -536,9 +422,6 @@ pub enum Answer {
     Original {
         /// None when the file isn't in the last commit, or isn't text.
         text: Option<String>,
-    },
-    Terminals {
-        list: Vec<Terminal>,
     },
     Terminal(Terminal),
     /// What a terminal printed lately.
@@ -607,7 +490,6 @@ pub enum Answer {
     Ticket(Ticket),
     /// The ticket that was filed.
     Filed {
-        #[ts(type = "number")]
         id: u64,
     },
     /// Work was started on a ticket, on this branch.
@@ -618,7 +500,6 @@ pub enum Answer {
         /// What was written to the log file since `after`: whole lines.
         text: String,
         /// Where the file ends now: what to give as `after` the next time.
-        #[ts(type = "number")]
         end: u64,
         /// What runs now and has for more than a moment, the longest first.
         running: Vec<LogRunning>,
@@ -629,9 +510,9 @@ pub enum Answer {
 
 /// Something wbd started that has not ended: a call from the page, something asked of dova,
 /// or a command.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct LogRunning {
     /// `page`, `dova`, `git`, `run` or `wbd`.
     pub who: String,
@@ -640,14 +521,13 @@ pub struct LogRunning {
     /// The folder it is about.
     pub place: Option<String>,
     /// How long it has run, in milliseconds.
-    #[ts(type = "number")]
     pub ms: u64,
 }
 
 /// wbd, and the programs it works with. A program that isn't found has no version.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Health {
     /// wbd's own version.
     pub version: String,
@@ -659,9 +539,9 @@ pub struct Health {
 }
 
 /// What wbd says without being asked.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(tag = "event", rename_all = "camelCase")]
-#[ts(export)]
 pub enum Event {
     /// Sent once, first: wbd is up and reading.
     Ready { version: String },
@@ -686,23 +566,23 @@ pub enum Event {
 }
 
 /// Why a call wasn't answered: a JSON-RPC error.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct Failure {
     pub code: i32,
     pub message: String,
     pub data: FailureData,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 pub struct FailureData {
     pub kind: FailureKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum FailureKind {
     /// The line wasn't a call wbd knows.
     BadRequest,

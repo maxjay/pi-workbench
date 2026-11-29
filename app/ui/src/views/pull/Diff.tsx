@@ -6,14 +6,16 @@
 // said has a thin bar down its lines, side by side where two overlap, and
 // a resolved one is a small square there.
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js';
 import { createAction } from '../../components/action';
+import { count } from '../../components/count';
+import { shutOnAway } from '../../components/shut';
 import type { DiffLine } from '../../protocol/DiffLine';
 import type { Place } from '../../protocol/Place';
 import type { Thread } from '../../protocol/Thread';
 import {
   addTalk,
-  dropTalk,
+  dropTalks,
   isViewed,
   markViewed,
   setSplit,
@@ -23,10 +25,8 @@ import {
   threadTalk,
   wholeFile,
 } from '../../state/review';
-import type { Pull } from './parts';
+import { MARK, type Pull } from './parts';
 import { Said } from './Said';
-
-const MARK = { context: ' ', added: '+', removed: '-' } as const;
 
 /** The rows a place covers, first and last. */
 interface Span {
@@ -231,19 +231,12 @@ export function Diff(props: {
 
   /** The list a right-click gives: on which row, and how far from the left. */
   const [menu, setMenu] = createSignal<{ row: number; left: number }>();
-  createEffect(() => {
-    if (!menu()) return;
-    const away = (e: Event) => {
-      if (!(e.target as Element).closest?.('.dl-menu')) setMenu();
-    };
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setMenu();
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', key);
-    onCleanup(() => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', key);
-    });
-  });
+  let menuBox: HTMLDivElement | undefined;
+  shutOnAway(
+    () => Boolean(menu()),
+    () => menuBox,
+    () => setMenu(),
+  );
   const openMenu = (row: number, e: MouseEvent) => {
     e.preventDefault();
     // A right-click on lines that are picked is about all of them.
@@ -267,7 +260,8 @@ export function Diff(props: {
     p().setOpened(card.key, false);
     // Nothing was said in it: it is not kept.
     const talk = card.talk;
-    if (!card.thread && talk && talk.said.length === 0 && !talk.draft) dropTalk(p().key, talk.id);
+    if (!card.thread && talk && talk.said.length === 0 && !talk.draft)
+      dropTalks(p().key, (t) => t.id === talk.id);
   };
 
   /** How many lines of the file are left out just before a row. */
@@ -304,7 +298,7 @@ export function Diff(props: {
   const Gap = (g: { row: number }) => (
     <Show when={gapBefore(g.row) > 0}>
       <button type="button" class="dl-gap" disabled={loading.busy()} onClick={() => void loading.run()}>
-        {gapBefore(g.row)} {gapBefore(g.row) === 1 ? 'line' : 'lines'}
+        {count(gapBefore(g.row), 'line', 'lines')}
       </button>
     </Show>
   );
@@ -386,7 +380,7 @@ export function Diff(props: {
 
   const Menu = (m: { rows: number[] }) => (
     <Show when={m.rows.includes(menu()?.row ?? -1)}>
-      <div class="dl-menu" style={{ left: `${menu()?.left ?? 0}px` }}>
+      <div class="dl-menu" ref={menuBox} style={{ left: `${menu()?.left ?? 0}px` }}>
         <button type="button" class="row" onClick={() => begin(false)}>
           Comment
         </button>

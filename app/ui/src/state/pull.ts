@@ -6,9 +6,8 @@ import { createSignal } from 'solid-js';
 import { ask } from '../daemon';
 import { refreshPulls } from './pulls';
 
-/** A folder's branch and its pull request. With `pr`, that pull request whatever the branch. */
-export const pullStatus = (dir: string, pr: number | null) =>
-  ask({ method: 'pull.status', params: { dir, pr } }, 'pull');
+/** A folder's branch and its pull request. */
+export const pullStatus = (dir: string) => ask({ method: 'pull.status', params: { dir } }, 'pull');
 
 /** Counts what was written to Azure DevOps from here, so lists know to ask again. */
 const [written, setWritten] = createSignal(0);

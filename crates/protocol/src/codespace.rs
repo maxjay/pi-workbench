@@ -2,12 +2,13 @@
 //! git repository stands.
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use ts_rs::TS;
 
 /// A folder opened in the workbench. Nothing is written into the folder itself.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Codespace {
     pub id: String,
     /// Absolute, with links resolved.
@@ -16,7 +17,6 @@ pub struct Codespace {
     /// workbench made, the main repo and the name of the work: `web-fix-login`.
     pub name: String,
     /// When it was last opened, in milliseconds since 1970.
-    #[ts(type = "number")]
     pub opened: u64,
     /// True for a scratchpad: a folder the workbench made, for something
     /// you asked that is not about a repo.
@@ -35,9 +35,9 @@ pub struct Codespace {
 }
 
 /// A codespace as Home lists it.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct CodespaceView {
     pub codespace: Codespace,
     /// False when the folder was moved or deleted.
@@ -51,9 +51,9 @@ pub struct CodespaceView {
 }
 
 /// Where things are kept, and what the workbench keeps there.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Settings {
     /// The folder your clones are in, as you wrote it. `~` is your home folder.
     pub repos: String,
@@ -74,9 +74,9 @@ pub struct Settings {
 }
 
 /// A folder to pick when opening one.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Folder {
     pub name: String,
     pub path: String,
@@ -85,20 +85,19 @@ pub struct Folder {
 }
 
 /// A file, as the editor opens it.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct FileView {
     pub path: String,
     pub content: FileContent,
     /// When it last changed, in milliseconds since 1970. 0 for a missing file.
-    #[ts(type = "number")]
     pub modified: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export)]
 pub enum FileContent {
     /// `truncated` when the file is longer than what was sent.
     Text {
@@ -107,27 +106,24 @@ pub enum FileContent {
     },
     /// Not text. Only its size is sent.
     Binary {
-        #[ts(type = "number")]
         size: u64,
     },
     Missing,
 }
 
 /// Where a folder's repository stands.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct GitStatus {
     pub summary: GitSummary,
-    /// The repository's top folder.
-    pub root: String,
     /// The changed files, relative to the folder asked about.
     pub files: Vec<GitFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct GitSummary {
     pub branch: String,
     /// How many files changed.
@@ -137,17 +133,17 @@ pub struct GitSummary {
     pub removed: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct GitFile {
     pub path: String,
     pub mark: GitMark,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub enum GitMark {
     Modified,
     Added,
@@ -158,9 +154,9 @@ pub enum GitMark {
 }
 
 /// A terminal in a codespace's folder: a shell of its own.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct Terminal {
     pub id: String,
     /// Where it started, absolute.

@@ -14,13 +14,14 @@ import type { Thread } from '../../protocol/Thread';
 import {
   addTalk,
   comment,
-  dropTalk,
+  dropTalks,
   patchTalk,
   reply,
   setThread,
   type Talk,
   THREAD_STATES,
   talkFor,
+  threadLabel,
 } from '../../state/review';
 import { type Pull, placeName, samePlace, when } from './parts';
 import type { Host } from './talker';
@@ -38,11 +39,6 @@ interface Line {
 }
 
 /** A thread's state, in the word shown for it. */
-export function stateLabel(status: string) {
-  if (status === 'byDesign') return 'By design';
-  return THREAD_STATES.find((s) => s.status === status)?.label ?? status;
-}
-
 export function Said(props: {
   /** The pull request it is in, or whatever else it is said about. */
   p: Pull | Host;
@@ -142,7 +138,7 @@ export function Said(props: {
     // it shows here, it stays where it is: nothing said is lost.
     const made = pull().review.threads.find(isMade);
     if (!made) return;
-    if (talk.said.length === 0) return dropTalk(p().key, talk.id);
+    if (talk.said.length === 0) return dropTalks(p().key, (t) => t.id === talk.id);
     patchTalk(p().key, talk.id, {
       thread: made.id,
       place: undefined,
@@ -186,7 +182,7 @@ export function Said(props: {
               disabled={stating.busy()}
               onClick={() => setStates(!states())}
             >
-              {stateLabel(thread().status)} ▾
+              {threadLabel(thread().status)} ▾
             </button>
             <Show when={states()}>
               <div class="said-states">
@@ -220,7 +216,11 @@ export function Said(props: {
           <Show
             when={finding()}
             fallback={
-              <button type="button" class="quiet" onClick={() => dropTalk(p().key, talk().id)}>
+              <button
+                type="button"
+                class="quiet"
+                onClick={() => dropTalks(p().key, (t) => t.id === talk().id)}
+              >
                 Discard
               </button>
             }
@@ -293,7 +293,7 @@ export function Said(props: {
                 lines().length > 1 ? String(lines().length) : '',
                 props.thread
                   ? resolved()
-                    ? stateLabel(props.thread.status).toLowerCase()
+                    ? threadLabel(props.thread.status).toLowerCase()
                     : ''
                   : resolved()
                     ? 'resolved'

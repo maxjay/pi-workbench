@@ -4,7 +4,7 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use protocol::{FileContent, FileView};
 
@@ -134,10 +134,26 @@ pub fn read(path: &Path) -> std::io::Result<FileView> {
 }
 
 fn modified(meta: &std::fs::Metadata) -> u64 {
-    meta.modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+    meta.modified().map_or(0, millis)
+}
+
+/// A time in milliseconds since 1970.
+pub fn millis(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
+}
+
+/// The time now, in milliseconds since 1970.
+pub fn now() -> u64 {
+    millis(SystemTime::now())
+}
+
+/// What a JSON file holds, or the default when it is missing or holds something else.
+pub fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 /// When each file last changed; 0 for one that's gone.

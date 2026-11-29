@@ -13,23 +13,7 @@ use crate::log::{self, LogKind};
 /// refusing one is an answer, such as a folder that is not a repo. So in the log they are
 /// quiet: one is written only if it takes long or git could not be run.
 async fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let running = log::begin_quiet(LogKind::Git, &args.join(" "), dir.to_str());
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        // wbd's own stdin is the page's; nothing else may touch it.
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await;
-    match &output {
-        Ok(_) => running.done(),
-        Err(err) => running.failed(&format!("couldn't run git: {err}")),
-    }
-    let output = output.ok()?;
-    output.status.success().then_some(output.stdout)
+    call(dir, args, None, true).await.ok()
 }
 
 /// Runs git in `dir`, giving what it printed, or why it failed. With `patience`, it is given
@@ -39,13 +23,23 @@ pub async fn run(
     args: &[&str],
     patience: Option<std::time::Duration>,
 ) -> Result<Vec<u8>, String> {
-    let running = log::begin(LogKind::Git, &args.join(" "), dir.to_str());
+    call(dir, args, patience, false).await
+}
+
+async fn call(
+    dir: &Path,
+    args: &[&str],
+    patience: Option<std::time::Duration>,
+    quiet: bool,
+) -> Result<Vec<u8>, String> {
+    let running = log::begin(LogKind::Git, &args.join(" "), dir.to_str(), quiet);
     let going = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // wbd's own stdin is the page's; nothing else may touch it.
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -59,13 +53,25 @@ pub async fn run(
         },
         None => going.await,
     };
-    let result = match output {
-        Ok(output) if output.status.success() => Ok(output.stdout),
-        Ok(output) => Err(String::from_utf8_lossy(&output.stderr).trim().to_string()),
-        Err(err) => Err(format!("couldn't run git: {err}")),
-    };
-    running.end(&result);
-    result
+    match output {
+        Ok(output) if output.status.success() => {
+            running.done();
+            Ok(output.stdout)
+        }
+        Ok(output) => {
+            let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            match quiet {
+                true => running.done(),
+                false => running.failed(&why),
+            }
+            Err(why)
+        }
+        Err(err) => {
+            let why = format!("couldn't run git: {err}");
+            running.failed(&why);
+            Err(why)
+        }
+    }
 }
 
 /// Where the repository `dir` is in stands, with changed files relative to
@@ -119,7 +125,6 @@ pub async fn status(dir: &Path) -> Option<GitStatus> {
             added,
             removed,
         },
-        root: root.display().to_string(),
         files,
     })
 }

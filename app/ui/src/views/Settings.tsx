@@ -4,6 +4,7 @@
 
 import { createResource, For, Show } from 'solid-js';
 import { createAction } from '../components/action';
+import { count } from '../components/count';
 import { ask } from '../daemon';
 import type { Agent } from '../protocol/Agent';
 import type { Settings } from '../protocol/Settings';
@@ -127,7 +128,6 @@ function Folders() {
     if (!now || written.trim() === kept(now)[which]) return;
     void saving.run({ ...kept(now), [which]: written });
   };
-  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const name = (path: string) => path.slice(path.lastIndexOf('/') + 1);
   const field = (which: 'repos' | 'own', label: string) => (
     <input

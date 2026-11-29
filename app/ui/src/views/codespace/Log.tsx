@@ -6,6 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, type JSX, Match, on, Show, Switch } from 'solid-js';
 import { copy } from '../../components/code';
+import { count } from '../../components/count';
 import { Markdown } from '../../components/Markdown';
 import type { Entry } from '../../protocol/Entry';
 import type { Tool } from '../../protocol/Tool';
@@ -249,7 +250,7 @@ function Output(props: { text: string; name: string; tone?: 'old' | 'new' }) {
     >
       <div class="code-head">
         <span>
-          {props.name} · {lines().length} {lines().length === 1 ? 'line' : 'lines'}
+          {props.name} · {count(lines().length, 'line', 'lines')}
         </span>
         <CopyWord text={() => props.text} />
       </div>

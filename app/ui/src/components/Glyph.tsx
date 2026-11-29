@@ -13,7 +13,7 @@ function fnv(text: string) {
 }
 
 /** The filled cells of a name's mark, as numbers 0 to 15, left to right, top to bottom. */
-export function cells(name: string) {
+function cells(name: string) {
   const hash = fnv(name);
   return Array.from({ length: 16 }, (_, i) => i).filter((i) => (hash >>> i) & 1);
 }

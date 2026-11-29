@@ -12,7 +12,7 @@ export interface Listing {
   files: string[];
 }
 
-export interface Repo {
+interface Repo {
   /**
    * Each folder that was read, by its path relative to the codespace. '' is
    * the codespace's own folder. A folder that could not be read is not here.

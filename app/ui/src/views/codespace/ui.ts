@@ -8,9 +8,9 @@
 
 import { createStore } from 'solid-js/store';
 
-export type Left = 'files' | 'changes';
+type Left = 'files' | 'changes';
 
-export interface CodespaceUi {
+interface CodespaceUi {
   left: Left;
   /** Folders open in the tree, as paths relative to the codespace. */
   expanded: string[];
