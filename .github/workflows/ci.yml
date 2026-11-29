@@ -1,5 +1,5 @@
-# Build the Linux daemon, the page and the standalone Windows app.
-# A v2 tag also publishes workbench.exe to GitHub and workbench.maxjay.dev.
+# Build the Linux daemon, the page and the native Windows app.
+# A v2 tag publishes workbench.exe and its verified wbd sidecar.
 name: ci
 
 on:
@@ -89,14 +89,21 @@ jobs:
       - run: cargo fmt -p workbench -- --check
       - run: cargo clippy -p workbench --all-targets --locked -- -D warnings
       - run: cargo test -p workbench --locked
+      - name: The host does not contain the daemon
+        shell: pwsh
+        run: |
+          python -c "from pathlib import Path; exe=Path('target/x86_64-pc-windows-msvc/release/workbench.exe').read_bytes(); wbd=Path('target/x86_64-pc-windows-msvc/release/wbd').read_bytes(); assert wbd not in exe, 'workbench.exe contains the complete wbd payload'"
+          if ((Get-FileHash artifacts/wbd -Algorithm SHA256).Hash -ne (Get-FileHash target/x86_64-pc-windows-msvc/release/wbd -Algorithm SHA256).Hash) { throw 'published wbd differs from build metadata input' }
       - uses: actions/upload-artifact@v7
         with:
           name: workbench-windows
-          path: target/x86_64-pc-windows-msvc/release/workbench.exe
+          path: |
+            target/x86_64-pc-windows-msvc/release/workbench.exe
+            target/x86_64-pc-windows-msvc/release/wbd
           if-no-files-found: error
 
   release:
-    name: publish workbench.exe
+    name: publish workbench.exe and wbd
     if: startsWith(github.ref, 'refs/tags/v2')
     needs: [ui, app]
     runs-on: ubuntu-latest
@@ -110,7 +117,7 @@ jobs:
       - run: |
           prerelease=()
           [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" workbench.exe --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" "${prerelease[@]}" --generate-notes
+          gh release create "$GITHUB_REF_NAME" workbench.exe wbd --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" "${prerelease[@]}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
 

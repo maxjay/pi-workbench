@@ -1,4 +1,4 @@
-# Build workbench.exe with its UI and WSL daemon embedded.
+# Build workbench.exe with only the daemon's identity, plus the daemon sidecar.
 $ErrorActionPreference = 'Stop'
 if (!$env:WBD_BUNDLE) { throw 'Set WBD_BUNDLE to the release Linux wbd before building.' }
 $env:WBD_BUNDLE = (Resolve-Path -LiteralPath $env:WBD_BUNDLE).Path
@@ -12,6 +12,7 @@ try {
     if ($LASTEXITCODE) { throw 'UI build failed' }
     cargo build --release --locked -p workbench --target x86_64-pc-windows-msvc
     if ($LASTEXITCODE) { throw 'Windows build failed' }
+    Copy-Item -LiteralPath $env:WBD_BUNDLE -Destination target/x86_64-pc-windows-msvc/release/wbd
 } finally {
     Pop-Location
 }

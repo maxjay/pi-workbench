@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -11,32 +12,39 @@ fn main() {
         dist.join("index.html").is_file(),
         "build the UI with npm run build in app/ui first"
     );
-    let mut assets = String::from(
-        "fn asset(path: &str) -> Option<(&'static str, &'static [u8])> { Some(match path {\n",
-    );
-    pack(dist, dist, &out, &mut assets);
+    let mut assets =
+        String::from("fn asset(path: &str) -> Option<(&'static str, u16)> { Some(match path {\n");
+    let mut resources = String::new();
+    let mut next_id = 2000u16;
+    index_assets(dist, dist, &mut assets, &mut resources, &mut next_id);
     assets.push_str("_ => return None,\n}) }");
     fs::write(out.join("assets.rs"), assets).unwrap();
 
     println!("cargo:rerun-if-env-changed=WBD_BUNDLE");
-    let daemon = out.join("wbd");
-    if let Some(path) = env::var_os("WBD_BUNDLE").map(PathBuf::from) {
-        println!("cargo:rerun-if-changed={}", path.display());
-        // Carried as it is: a binary unpacked at startup is what a packed dropper looks like.
-        fs::copy(path, daemon).expect("WBD_BUNDLE should name the Linux wbd");
-    } else {
-        fs::write(daemon, []).unwrap();
-    }
+    let daemon =
+        PathBuf::from(env::var_os("WBD_BUNDLE").expect("set WBD_BUNDLE to the release Linux wbd"));
+    println!("cargo:rerun-if-changed={}", daemon.display());
+    let daemon = fs::read(daemon).expect("WBD_BUNDLE should name the Linux wbd");
+    let digest = Sha256::digest(&daemon);
+    let hash = digest
+        .iter()
+        .map(|byte| format!("0x{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let version = env!("CARGO_PKG_VERSION");
+    fs::write(out.join("wbd.rs"), format!(
+        "const WBD_LEN: usize = {};\nconst WBD_SHA256: [u8; 32] = [{hash}];\nconst WBD_URL: &str = \"https://github.com/maxjay/pi-workbench/releases/download/v{version}/wbd\";\n",
+        daemon.len()
+    )).unwrap();
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=workbench.rc");
-    let version = env!("CARGO_PKG_VERSION");
     let numeric = format!(
         "{},{},{},0",
         env!("CARGO_PKG_VERSION_MAJOR"),
         env!("CARGO_PKG_VERSION_MINOR"),
         env!("CARGO_PKG_VERSION_PATCH")
     );
-    let rc = fs::read_to_string("workbench.rc")
+    let mut rc = fs::read_to_string("workbench.rc")
         .unwrap()
         .replace("@VERSION@", version)
         .replace("@NUMERIC@", &numeric)
@@ -48,6 +56,7 @@ fn main() {
                 .to_string()
                 .replace('\\', "/"),
         );
+    rc.push_str(&resources);
     let file = out.join("workbench.rc");
     fs::write(&file, rc).unwrap();
     embed_resource::compile(file, embed_resource::NONE)
@@ -55,12 +64,18 @@ fn main() {
         .unwrap();
 }
 
-fn pack(dir: &Path, base: &Path, out: &Path, table: &mut String) {
+fn index_assets(
+    dir: &Path,
+    base: &Path,
+    table: &mut String,
+    resources: &mut String,
+    next_id: &mut u16,
+) {
     let mut files: Vec<_> = dir.read_dir().unwrap().map(|f| f.unwrap().path()).collect();
     files.sort();
     for file in files {
         if file.is_dir() {
-            pack(&file, base, out, table);
+            index_assets(&file, base, table, resources, next_id);
             continue;
         }
         let path = file
@@ -79,13 +94,14 @@ fn pack(dir: &Path, base: &Path, out: &Path, table: &mut String) {
             Some("ico") => "image/x-icon",
             _ => "application/octet-stream",
         };
-        let packed = out.join("ui").join(&path);
-        fs::create_dir_all(packed.parent().unwrap()).unwrap();
-        fs::write(
-            packed,
-            miniz_oxide::deflate::compress_to_vec(&fs::read(file).unwrap(), 9),
-        )
-        .unwrap();
-        table.push_str(&format!("{path:?} => ({mime:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/ui/\", {path:?}))),\n"));
+        let id = *next_id;
+        *next_id = next_id.checked_add(1).expect("too many UI assets");
+        table.push_str(&format!("{path:?} => ({mime:?}, {id}),\n"));
+        let absolute = fs::canonicalize(&file)
+            .unwrap()
+            .display()
+            .to_string()
+            .replace('\\', "/");
+        resources.push_str(&format!("\n{id} RCDATA \"{absolute}\""));
     }
 }

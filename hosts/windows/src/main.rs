@@ -5,6 +5,7 @@ mod assets;
 mod daemon;
 mod icon;
 mod launch;
+mod resources;
 mod webview;
 mod window;
 mod wsl;

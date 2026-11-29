@@ -146,7 +146,7 @@
         <li><code>Run it</code><span>Download <a href="/workbench.exe">workbench.exe</a> and double-click it.</span></li>
       </ul>
       <p class="note">Needs Windows 10 or 11 with WebView2 and WSL, and Claude Code or Pi installed in WSL. Pull requests and tickets need <a href="https://dova.maxjay.dev">dova</a> too.</p>
-      <p class="note">The executable is unsigned, so Windows may warn about it. Choose More info, then Run anyway.</p>
+      <p class="note">Verify the download before running it: <code>Get-FileHash .\workbench.exe -Algorithm SHA256</code> must report <code>__SHA256__</code>. The matching source and release assets are on <a href="https://github.com/maxjay/pi-workbench/releases">GitHub Releases</a>.</p>
     </div>
   </section>
 </main>

@@ -31,11 +31,13 @@ jobs:
           commit=$(gh api "repos/$GH_REPO/commits/$tag" --jq '.sha[0:7]')
           # Older releases used a versioned filename for the standalone app.
           legacy="Workbench_${tag#v}_x64.exe"
-          gh release download "$tag" --pattern workbench.exe --pattern "$legacy" --dir released
+          gh release download "$tag" --pattern workbench.exe --pattern "$legacy" --pattern wbd --dir released
           binary=released/workbench.exe
           if [[ ! -f "$binary" ]]; then binary="released/$legacy"; fi
+          sha256=$(sha256sum "$binary" | cut -d' ' -f1)
           cp "$binary" site/public/workbench.exe
-          sed -i "s/__VERSION__/$tag/g; s/__COMMIT__/$commit/g" site/public/index.html
+          cp released/wbd "site/public/wbd-${tag#v}"
+          sed -i "s/__VERSION__/$tag/g; s/__COMMIT__/$commit/g; s/__SHA256__/$sha256/g" site/public/index.html
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

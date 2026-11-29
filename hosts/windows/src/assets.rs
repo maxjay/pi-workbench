@@ -4,10 +4,7 @@ use webview2_com::{
     Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::{
-    Win32::{
-        Foundation::{E_FAIL, E_OUTOFMEMORY},
-        UI::Shell::SHCreateMemStream,
-    },
+    Win32::{Foundation::E_OUTOFMEMORY, UI::Shell::SHCreateMemStream},
     core::{HSTRING, PWSTR, Result, w},
 };
 
@@ -48,9 +45,9 @@ fn respond(
             .and_then(|url| url.strip_prefix(ORIGIN))
             .and_then(|path| asset(if path.is_empty() { "index.html" } else { path }));
         let (stream, status, reason, mime) = match entry {
-            Some((mime, packed)) => {
-                let bytes = miniz_oxide::inflate::decompress_to_vec(packed).map_err(|_| E_FAIL)?;
-                let stream = SHCreateMemStream(Some(&bytes)).ok_or(E_OUTOFMEMORY)?;
+            Some((mime, id)) => {
+                let bytes = crate::resources::read(id)?;
+                let stream = SHCreateMemStream(Some(bytes)).ok_or(E_OUTOFMEMORY)?;
                 (Some(stream), 200, w!("OK"), mime)
             }
             None => (None, 404, w!("Not Found"), "text/plain"),
@@ -64,5 +61,15 @@ fn respond(
             reason,
             &HSTRING::from(headers),
         )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn index_resource_matches_ui_build() {
+        let (_, id) = super::asset("index.html").expect("index.html is in the asset table");
+        let embedded = crate::resources::read(id).expect("index.html is in the PE resources");
+        assert_eq!(embedded, include_bytes!("../../../app/ui/dist/index.html"));
     }
 }
