@@ -58,11 +58,7 @@ mv -f "$tmp" "$HOME/.local/bin/wbd""#;
     .stderr(Stdio::piped())
     .spawn()
     .map_err(failed)?;
-    let write = child
-        .stdin
-        .take()
-        .expect("stdin is piped")
-        .write_all(&wbd);
+    let write = child.stdin.take().expect("stdin is piped").write_all(&wbd);
     let output = child.wait_with_output().map_err(failed)?;
     write.map_err(failed)?;
     if output.status.success() {
