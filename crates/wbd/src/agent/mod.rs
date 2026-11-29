@@ -12,7 +12,7 @@ use std::process::Stdio;
 
 use std::time::Duration;
 
-use protocol::{Agent, Ask, Conversation, ConversationView, Offer};
+use protocol::{Agent, Ask, Conversation, ConversationView, Offer, Picture};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -32,7 +32,9 @@ pub fn name(agent: Agent) -> &'static str {
 
 /// The process for a conversation. `resume` when the agent has it already.
 /// `model` and `effort` are what you picked for it, where you picked.
-/// `brief` is told to the agent before anything you write.
+/// `brief` is told to the agent before anything you write. With `asks`, Claude Code asks you
+/// before it edits a file or runs a command; Pi never asks.
+#[allow(clippy::too_many_arguments)]
 pub fn command(
     agent: Agent,
     id: &str,
@@ -41,10 +43,11 @@ pub fn command(
     model: Option<&str>,
     effort: Option<&str>,
     brief: Option<&str>,
+    asks: bool,
 ) -> Command {
     let mut command = match agent {
         Agent::Pi => pi::command(id, model, effort),
-        Agent::Claude => claude::command(id, resume, model, effort),
+        Agent::Claude => claude::command(id, resume, model, effort, asks),
     };
     // Both agents take it the same way: added to what they are told about themselves.
     if let Some(brief) = brief {
@@ -89,11 +92,11 @@ pub fn decode(agent: Agent, line: &str) -> Vec<Update> {
     }
 }
 
-/// The line that says what you wrote.
-pub fn prompt(agent: Agent, text: &str) -> String {
+/// The line that says what you wrote, and the pictures you put with it.
+pub fn prompt(agent: Agent, text: &str, pictures: &[Picture]) -> String {
     match agent {
-        Agent::Pi => pi::prompt(text),
-        Agent::Claude => claude::prompt(text),
+        Agent::Pi => pi::prompt(text, pictures),
+        Agent::Claude => claude::prompt(text, pictures),
     }
 }
 

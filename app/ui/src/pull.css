@@ -71,7 +71,7 @@
 }
 
 .counts {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   white-space: nowrap;
 }
 
@@ -110,7 +110,7 @@
 }
 
 .pr-name h1 {
-  font-size: 18px;
+  font-size: calc(18px * var(--text));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -118,7 +118,7 @@
 
 .pr-meta {
   color: var(--dim);
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -141,19 +141,19 @@
 }
 
 .pr-late {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   max-width: 320px;
 }
 
 .pr-working {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--working);
 }
 
 .pr .pr-review {
   height: 32px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: calc(13px * var(--text));
 }
 
 /* A button is a soft block of its colour, with the arrow to its list in the same block.
@@ -275,7 +275,7 @@
 }
 
 .pr-part-word {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--tone, var(--dim));
 }
 
@@ -313,7 +313,7 @@
 
 .files-read,
 .files-out {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -344,7 +344,7 @@
   outline: 0;
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .pr input::placeholder,
@@ -424,7 +424,7 @@
   display: flex;
   flex-wrap: wrap;
   padding: 5px 0;
-  line-height: 18px;
+  line-height: calc(18px * var(--text));
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -436,8 +436,8 @@
 
 .ft-count {
   padding: 5px 0 0 8px;
-  line-height: 18px;
-  font-size: 12px;
+  line-height: calc(18px * var(--text));
+  font-size: calc(12px * var(--text));
   color: var(--dim);
   white-space: nowrap;
 }
@@ -446,7 +446,7 @@
   flex: 1;
   min-width: 0;
   padding: 5px 0 5px 10px;
-  line-height: 18px;
+  line-height: calc(18px * var(--text));
   overflow-wrap: anywhere;
 }
 
@@ -464,13 +464,13 @@
 
 .ft-file .counts {
   height: 28px;
-  line-height: 28px;
+  line-height: calc(28px * var(--text));
 }
 
 .ft-tick {
   width: 18px;
   height: 28px;
-  line-height: 28px;
+  line-height: calc(28px * var(--text));
   text-align: right;
   color: var(--dim);
 }
@@ -565,7 +565,7 @@
   grid-template-columns: 40px 40px 18px minmax(0, 1fr);
   align-content: start;
   min-height: 22px;
-  line-height: 22px;
+  line-height: calc(22px * var(--text));
   cursor: default;
 }
 
@@ -614,8 +614,8 @@
   padding-right: 8px;
   text-align: right;
   color: var(--dim);
-  font-size: 12px;
-  line-height: 22px;
+  font-size: calc(12px * var(--text));
+  line-height: calc(22px * var(--text));
   user-select: none;
 }
 
@@ -665,7 +665,7 @@ button.dl-num {
   height: 26px;
   padding-left: 112px;
   color: var(--dim);
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .dl-gap:hover:enabled {
@@ -744,7 +744,7 @@ button.dl-num {
 }
 
 .said-who {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   white-space: nowrap;
   color: var(--ink);
 }
@@ -764,7 +764,7 @@ button.dl-num {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--display);
-  font-size: 14px;
+  font-size: calc(14px * var(--text));
 }
 
 .said[data-kind="done"] .said-first {
@@ -772,7 +772,7 @@ button.dl-num {
 }
 
 .said-more {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
   white-space: nowrap;
 }
@@ -803,7 +803,7 @@ button.dl-num {
   align-items: center;
   gap: 4px;
   min-height: 22px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -823,7 +823,7 @@ button.dl-num {
 .said-states {
   top: 24px;
   right: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--text));
   color: var(--ink);
   background: var(--above);
 }
@@ -837,7 +837,7 @@ button.dl-num {
 .said-input,
 .overview-comment {
   font-family: var(--display);
-  font-size: 15px;
+  font-size: calc(15px * var(--text));
   line-height: 1.5;
 }
 
@@ -851,7 +851,7 @@ button.dl-num {
 
 .said-working {
   color: var(--working);
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 /* A comment the agent wrote for you: a highlighted message, yours to change, post or drop. */
@@ -865,7 +865,7 @@ button.dl-num {
 }
 
 .said-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--agent);
 }
 
@@ -956,12 +956,12 @@ button.dl-num {
 
 .overview-title h2 {
   flex: 1;
-  font-size: 26px;
+  font-size: calc(26px * var(--text));
 }
 
 .overview-what > .markdown {
   font-family: var(--display);
-  font-size: 15px;
+  font-size: calc(15px * var(--text));
   line-height: 1.55;
 }
 
@@ -977,7 +977,7 @@ button.dl-num {
   outline: 0;
   color: var(--ink);
   font-family: var(--display);
-  font-size: 26px;
+  font-size: calc(26px * var(--text));
   font-weight: 500;
 }
 
@@ -1000,7 +1000,7 @@ button.dl-num {
 
 .overview-hint,
 .overview-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .overview-part {
@@ -1024,7 +1024,7 @@ button.dl-num {
 }
 
 .overview-row .dim {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   white-space: nowrap;
 }
 
@@ -1057,7 +1057,7 @@ button.dl-num {
 }
 
 .overview-foot {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -1083,7 +1083,7 @@ button.dl-num {
 
 .checks-detail,
 .checks-word {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .checks-word[data-state="faint"] {
@@ -1109,7 +1109,7 @@ button.dl-num {
 
 .checks-job {
   padding: 0 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -1125,8 +1125,8 @@ button.dl-num {
 
 .checks-log {
   font: inherit;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: calc(13px * var(--text));
+  line-height: calc(20px * var(--text));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1141,7 +1141,7 @@ button.dl-num {
 
 .chat-small-label {
   padding-bottom: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -1153,7 +1153,7 @@ button.dl-num {
 }
 
 .chat-small-place {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   white-space: nowrap;
 }
 
@@ -1164,7 +1164,7 @@ button.dl-num {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--display);
-  font-size: 14px;
+  font-size: calc(14px * var(--text));
   color: var(--dim);
 }
 
@@ -1173,7 +1173,7 @@ button.dl-num {
 .ticket .pr-review {
   height: 32px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: calc(13px * var(--text));
 }
 
 .softs-state {
@@ -1214,7 +1214,7 @@ button.dl-num {
 .field-label {
   flex-shrink: 0;
   width: 104px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -1268,7 +1268,7 @@ button.dl-num {
 
 .field-failed {
   padding: 0 10px 6px 122px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .ticket-rule {
@@ -1279,7 +1279,7 @@ button.dl-num {
 .ticket-label {
   flex-shrink: 0;
   padding: 0 10px 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -1293,7 +1293,7 @@ button.dl-num {
 
 .ticket-azure {
   align-self: flex-start;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -1311,7 +1311,7 @@ button.dl-num {
 
 .ticket-part > .markdown {
   font-family: var(--display);
-  font-size: 15px;
+  font-size: calc(15px * var(--text));
   line-height: 1.55;
 }
 
@@ -1340,7 +1340,7 @@ button.dl-num {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--dim);
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   line-height: 1;
 }
 
@@ -1358,7 +1358,7 @@ button.dl-num {
 }
 
 .ticket-child-open .dim {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   white-space: nowrap;
 }
 
@@ -1377,12 +1377,12 @@ button.dl-num {
   height: 26px;
   padding: 0;
   text-align: center;
-  font-size: 13px;
+  font-size: calc(13px * var(--text));
 }
 
 .ticket-add {
   margin-left: 22px;
-  font-size: 14px;
+  font-size: calc(14px * var(--text));
 }
 
 /* The discussion is the whole of what was said: no card, only the line you write on at its foot. */
@@ -1407,7 +1407,7 @@ button.dl-num {
 
 .ticket-plain {
   font-family: var(--display);
-  font-size: 15px;
+  font-size: calc(15px * var(--text));
   line-height: 1.55;
   white-space: pre-wrap;
 }

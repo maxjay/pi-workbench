@@ -7,7 +7,7 @@
 // told the ticket before you write anything.
 
 import { marked } from 'marked';
-import { createEffect, createResource, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createResource, createSignal, For, on, onCleanup, Show } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { createAction } from '../../components/action';
 import { Html, Markdown } from '../../components/Markdown';
@@ -18,7 +18,7 @@ import type { Part } from '../../protocol/Part';
 import type { Ticket } from '../../protocol/Ticket';
 import { dirOf, openPlace, refreshCodespaces } from '../../state/codespaces';
 import { patchTalk, say, setTitle, settle, talksOf, threadTalk } from '../../state/review';
-import { active, markTab, open, type TabId } from '../../state/tabs';
+import { markTab, open, type TabId } from '../../state/tabs';
 import {
   addChild,
   commentOnTicket,
@@ -88,12 +88,8 @@ function Page(props: { tab: TabId; codespace: string; dir: string; id: number })
       setFailure(why(err));
     }
   };
+  // Asked when it opens and after what you change here. Nothing is asked on a timer.
   createEffect(on(touched, () => void load()));
-  onMount(() => {
-    // Asked again each minute while its tab is the one shown.
-    const timer = setInterval(() => document.hidden || active() !== props.tab || void load(), 60_000);
-    onCleanup(() => clearInterval(timer));
-  });
 
   // The agent: it works in the repo's folder, and is told the ticket first.
   const placing = ticketSession(dir, id);

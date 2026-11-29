@@ -2,11 +2,13 @@
 // When the agent asks something, its question takes the place of the box
 // you write in. The same parts whichever agent it is.
 
-import { createEffect, createSignal, For, type JSX, on, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, type JSX, on, onMount, Show } from 'solid-js';
 import { createAction } from '../../components/action';
 import type { Agent } from '../../protocol/Agent';
+import type { AgentCommand } from '../../protocol/AgentCommand';
 import type { Ask } from '../../protocol/Ask';
 import type { Offer } from '../../protocol/Offer';
+import type { Picture } from '../../protocol/Picture';
 import {
   agentName,
   answer,
@@ -25,6 +27,7 @@ import {
   start,
   stop,
 } from '../../state/conversations';
+import { allFiles } from '../../state/repo';
 import { type Dress, Log } from './Log';
 
 export type { Dress };
@@ -55,6 +58,8 @@ export function Chat(props: {
   onAgent?: (agent: Agent) => void;
   /** Shown before the conversation. */
   top?: JSX.Element;
+  /** Where the agent works, shown under the box: the folder, and the branch it is on. */
+  under?: { folder: string; branch?: string };
   /** Shown over the box you write in. */
   above?: JSX.Element;
   /** What it says while nothing was asked. */
@@ -108,12 +113,12 @@ export function Chat(props: {
     pick(agent(), next);
   });
 
-  const say = createAction(async (text: string) => {
+  const say = createAction(async (text: string, pictures: Picture[]) => {
     const id = props.shown;
     const words = props.dress ? props.dress.wrap(text) : text;
-    if (id) return send(id, words);
+    if (id) return send(id, words, pictures);
     const at = props.prepare ? await props.prepare() : { cwd: props.cwd, brief: props.brief };
-    props.onShow(await start(agent(), at.cwd, words, at.brief));
+    props.onShow(await start(agent(), at.cwd, words, at.brief ?? null, pictures));
   });
 
   return (
@@ -201,13 +206,43 @@ export function Chat(props: {
               offer={offers[talkingTo()]}
               picked={picked()}
               onPick={(next) => void picking.run(next)}
-              onSend={(text) => void say.run(text)}
+              onSend={(text, pictures) => void say.run(text, pictures)}
+              commands={offers[talkingTo()]?.commands ?? []}
+              files={() => allFiles(props.cwd).then((found) => found.files)}
               onStop={() => props.shown && void stop(props.shown)}
             />
           }
         >
           {(asked) => (
             <AskCard ask={asked()} onAnswer={(a) => props.shown && void answer(props.shown, asked().id, a)} />
+          )}
+        </Show>
+        <Show when={props.under}>
+          {(under) => (
+            <p class="chat-under">
+              <span title={props.cwd}>{under().folder}</span>
+              <Show when={under().branch}>
+                {(branch) => (
+                  <span class="chat-branch" title={branch()}>
+                    <svg
+                      aria-hidden="true"
+                      width="11"
+                      height="11"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                    >
+                      <circle cx="4.5" cy="3.5" r="1.75" />
+                      <circle cx="4.5" cy="12.5" r="1.75" />
+                      <circle cx="11.5" cy="5" r="1.75" />
+                      <path d="M4.5 5.25v5.5M11.5 6.75c0 3-7 2.5-7 4" />
+                    </svg>
+                    {branch()}
+                  </span>
+                )}
+              </Show>
+            </p>
           )}
         </Show>
       </div>
@@ -266,7 +301,41 @@ function AskCard(props: { ask: Ask; onAnswer: (answer: string | null) => void })
   );
 }
 
-/** Where you write. Enter sends, Shift Enter makes a new line. */
+/** The pictures an agent can look at, and the most one may weigh: what the models take. */
+const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const HEAVIEST = 3.75 * 1024 * 1024;
+
+/** A picture file as it is sent: its kind, and its bytes in base64. */
+async function pictureOf(file: File): Promise<Picture> {
+  if (!PICTURES.includes(file.type))
+    throw new Error(`${file.name || 'That'} is not a picture the agent can look at.`);
+  if (file.size > HEAVIEST) throw new Error(`${file.name || 'That picture'} is bigger than 3.75 MB.`);
+  const url = await new Promise<string>((done, failed) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result));
+    reader.onerror = () => failed(new Error(`${file.name || 'That picture'} could not be read.`));
+    reader.readAsDataURL(file);
+  });
+  return { mime: file.type, data: url.slice(url.indexOf(',') + 1) };
+}
+
+/** What can be picked as you write: after `/` at the start, the agent's commands; after `@`, a file. */
+interface Suggesting {
+  /** Where the `/` or `@` is. */
+  at: number;
+  /** What it is followed by, which picks. */
+  rows: { value: string; label: string; detail?: string }[];
+  current: number;
+}
+
+/** The most that are listed at once. */
+const LISTED = 8;
+
+/**
+ * Where you write. Enter sends, Shift Enter makes a new line. A picture is pasted, dropped or
+ * picked in. `/` at the start lists the agent's commands, and `@` the folder's files: what is
+ * picked is written in, and goes to the agent as it is.
+ */
 function Composer(props: {
   above?: JSX.Element;
   hint?: string;
@@ -280,52 +349,309 @@ function Composer(props: {
   offer: Offer | undefined;
   picked: Picked;
   onPick: (picked: Picked) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, pictures: Picture[]) => void;
   onStop: () => void;
+  /** What the agent does after `/`. */
+  commands: AgentCommand[];
+  /** The folder's files, by their paths in it: asked for the first time `@` is written. */
+  files: () => Promise<string[]>;
 }) {
+  let area!: HTMLTextAreaElement;
+  let mirror!: HTMLDivElement;
+  let files: Promise<string[]> | undefined;
+  const [suggesting, setSuggesting] = createSignal<Suggesting>();
+  /** The folder's files, once asked for: an `@` that names one is drawn as one. */
+  const [known, setKnown] = createSignal<ReadonlySet<string>>(new Set());
+  const folderFiles = () => {
+    files ??= props.files().then(
+      (all) => {
+        setKnown(new Set([...known(), ...all]));
+        return all;
+      },
+      () => [],
+    );
+    return files;
+  };
+  /** Lists what fits what is written up to the cursor, or nothing. */
+  const suggest = async () => {
+    const before = text().slice(0, area.selectionStart);
+    const word = before.match(/(?:^|\s)([/@])([^\s]*)$/);
+    // Commands only at the very start, where the agent reads them as one.
+    if (!word || (word[1] === '/' && before.length !== word[0].length)) return setSuggesting();
+    const [trigger, typed] = [word[1], word[2].toLowerCase()];
+    const at = before.length - typed.length - 1;
+    const rank = (name: string) => (name.toLowerCase().startsWith(typed) ? 0 : 1);
+    let rows: Suggesting['rows'];
+    if (trigger === '/') {
+      rows = props.commands
+        .filter((c) => c.name.toLowerCase().includes(typed))
+        .sort((a, b) => rank(a.name) - rank(b.name))
+        .map((c) => ({
+          value: `/${c.name} `,
+          label: `/${c.name}`,
+          detail: c.hint ?? c.description ?? undefined,
+        }));
+    } else {
+      const all = await folderFiles();
+      const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+      rows = all
+        .filter((path) => path.toLowerCase().includes(typed))
+        .sort((a, b) => rank(fileName(a)) - rank(fileName(b)) || a.length - b.length)
+        .map((path) => ({ value: `@${path} `, label: path }));
+    }
+    rows = rows.slice(0, LISTED);
+    setSuggesting(rows.length ? { at, rows, current: 0 } : undefined);
+  };
+  /** Writes in what was picked, in place of what was typed for it. */
+  const accept = (row: Suggesting['rows'][number]) => {
+    const now = suggesting();
+    if (!now) return;
+    const end = area.selectionStart;
+    if (row.value.startsWith('@')) setKnown(new Set([...known(), row.value.slice(1).trim()]));
+    const next = text().slice(0, now.at) + row.value + text().slice(end);
+    setText(next);
+    setSuggesting();
+    const caret = now.at + row.value.length;
+    requestAnimationFrame(() => {
+      area.focus();
+      area.setSelectionRange(caret, caret);
+    });
+  };
   const [text, setText] = createSignal('');
-  const ready = () => !props.busy && !props.sending && text().trim() !== '';
+  /**
+   * What is written, cut where a file or a command is named: each is drawn as a chip behind the
+   * box. Only a file in the folder, and only a command the agent has, at the very start.
+   */
+  const pieces = createMemo(() => {
+    const out: { text: string; chip: boolean }[] = [];
+    const all = text();
+    let last = 0;
+    for (const found of all.matchAll(/(^|\s)([@/])(\S+)/g)) {
+      const [whole, space, trigger, name] = found;
+      const start = (found.index ?? 0) + space.length;
+      const chip =
+        trigger === '@' ? known().has(name) : start === 0 && props.commands.some((c) => c.name === name);
+      if (!chip) continue;
+      out.push(
+        { text: all.slice(last, start), chip: false },
+        { text: whole.slice(space.length), chip: true },
+      );
+      last = start + whole.length - space.length;
+    }
+    out.push({ text: all.slice(last), chip: false });
+    return out;
+  });
+  const [pictures, setPictures] = createSignal<Picture[]>([]);
+  const [refused, setRefused] = createSignal<string>();
+  const [over, setOver] = createSignal(false);
+  let picker!: HTMLInputElement;
+  const ready = () => !props.busy && !props.sending && (text().trim() !== '' || pictures().length > 0);
   const sendIt = () => {
     if (!ready()) return;
-    props.onSend(text().trim());
+    props.onSend(text().trim(), pictures());
     setText('');
+    setPictures([]);
+    setRefused();
+  };
+  /** Puts the pictures among `files` with the message. What isn't one is said, and left out. */
+  const take = async (files: Iterable<File>) => {
+    setRefused();
+    for (const file of files) {
+      try {
+        const picture = await pictureOf(file);
+        setPictures([...pictures(), picture]);
+      } catch (err) {
+        setRefused(err instanceof Error ? err.message : String(err));
+      }
+    }
   };
   return (
-    <div class="composer">
+    // biome-ignore lint/a11y/noStaticElementInteractions: dropping pictures is for the pointer; the picker is for the keyboard
+    <div
+      class="composer"
+      data-over={over() || undefined}
+      onDragOver={(e) => {
+        if (![...(e.dataTransfer?.types ?? [])].includes('Files')) return;
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        const files = e.dataTransfer?.files;
+        if (!files?.length) return;
+        e.preventDefault();
+        setOver(false);
+        void take(files);
+      }}
+    >
       {props.above}
-      <textarea
-        class="composer-text"
-        rows={2}
-        ref={(el) => props.box?.(el)}
-        placeholder={props.hint ?? (props.agent ? `Ask ${agentName[props.agent]}` : 'Write to the agent')}
-        aria-label="Write to the agent"
-        value={text()}
-        onInput={(e) => setText(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.shiftKey) return;
-          e.preventDefault();
-          sendIt();
-        }}
-      />
+      <Show when={pictures().length > 0}>
+        <div class="composer-pictures">
+          <For each={pictures()}>
+            {(picture, at) => (
+              <span class="composer-picture">
+                <img src={`data:${picture.mime};base64,${picture.data}`} alt="" />
+                <button
+                  type="button"
+                  class="composer-picture-drop"
+                  aria-label="Take the picture out"
+                  onClick={() => setPictures(pictures().filter((_, i) => i !== at()))}
+                >
+                  ×
+                </button>
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={refused()}>{(why) => <p class="note-failed">{why()}</p>}</Show>
+      <Show when={suggesting()}>
+        {(now) => (
+          <div class="suggest" role="listbox" aria-label="Pick one">
+            <For each={now().rows}>
+              {(row, i) => (
+                <button
+                  type="button"
+                  role="option"
+                  class="row suggest-row"
+                  aria-selected={i() === now().current}
+                  // Picked before the box loses the cursor.
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    accept(row);
+                  }}
+                >
+                  <span class="suggest-label">{row.label}</span>
+                  <Show when={row.detail}>{(detail) => <span class="suggest-detail">{detail()}</span>}</Show>
+                </button>
+              )}
+            </For>
+          </div>
+        )}
+      </Show>
+      <div class="composer-field">
+        {/* The words again, behind the box, with what is named drawn as chips. */}
+        <div class="composer-mirror" aria-hidden="true" ref={mirror}>
+          <For each={pieces()}>
+            {(piece) => (piece.chip ? <span class="composer-chip">{piece.text}</span> : piece.text)}
+          </For>
+          {/* A last line that ends in a line break still takes its height. */}
+          {'\n'}
+        </div>
+        <textarea
+          class="composer-text"
+          rows={2}
+          ref={(el) => {
+            area = el;
+            props.box?.(el);
+          }}
+          placeholder={props.hint ?? (props.agent ? `Ask ${agentName[props.agent]}` : 'Write to the agent')}
+          aria-label="Write to the agent"
+          value={text()}
+          onInput={(e) => {
+            setText(e.currentTarget.value);
+            void suggest();
+          }}
+          onClick={() => void suggest()}
+          onBlur={() => setSuggesting()}
+          onPaste={(e) => {
+            const files = [...(e.clipboardData?.files ?? [])];
+            if (files.length === 0) return;
+            e.preventDefault();
+            void take(files);
+          }}
+          onKeyDown={(e) => {
+            const now = suggesting();
+            if (now) {
+              const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+              if (by !== undefined) {
+                e.preventDefault();
+                return setSuggesting({
+                  ...now,
+                  current: (now.current + by + now.rows.length) % now.rows.length,
+                });
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                return setSuggesting();
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                e.preventDefault();
+                return accept(now.rows[now.current]);
+              }
+            }
+            if (e.key !== 'Enter' || e.shiftKey) return;
+            e.preventDefault();
+            sendIt();
+          }}
+          onKeyUp={(e) => {
+            // The cursor moved along the line: what is listed follows it.
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')
+              void suggest();
+          }}
+          onScroll={() => {
+            mirror.scrollTop = area.scrollTop;
+          }}
+        />
+      </div>
       <div class="composer-foot">
+        <input
+          ref={picker}
+          type="file"
+          accept={PICTURES.join(',')}
+          multiple
+          hidden
+          onChange={(e) => {
+            void take([...(e.currentTarget.files ?? [])]);
+            e.currentTarget.value = '';
+          }}
+        />
+        <button
+          type="button"
+          class="quiet composer-attach"
+          title="Put a picture with what you write. You can also paste or drop one."
+          aria-label="Put a picture with what you write"
+          onClick={() => picker.click()}
+        >
+          <svg
+            aria-hidden="true"
+            width="15"
+            height="15"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+          >
+            <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
+            <circle cx="5.5" cy="6" r="1.2" />
+            <path d="M2 12l4-4 3 3 2-2 3 3" />
+          </svg>
+        </button>
+        {/* The agent a new conversation starts with: a click flips to the other. */}
         <Show when={props.agent}>
-          {(picked) => (
-            <fieldset class="composer-agents">
-              <legend class="hidden-label">Which agent</legend>
-              <For each={['pi', 'claude'] as Agent[]}>
-                {(each) => (
-                  <button
-                    type="button"
-                    class="strip-tab"
-                    aria-pressed={picked() === each}
-                    onClick={() => props.onAgent(each)}
-                  >
-                    {agentName[each]}
-                  </button>
-                )}
-              </For>
-            </fieldset>
-          )}
+          {(picked) => {
+            const other = (): Agent => (picked() === 'pi' ? 'claude' : 'pi');
+            return (
+              <button
+                type="button"
+                class="composer-agent"
+                title={`Talk to ${agentName[other()]} instead`}
+                aria-label={`Agent: ${agentName[picked()]}. Switch to ${agentName[other()]}`}
+                onClick={() => props.onAgent(other())}
+              >
+                {agentName[picked()]}
+                <svg
+                  aria-hidden="true"
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                >
+                  <path d="M3 5.5h10M10.5 3l2.5 2.5L10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13" />
+                </svg>
+              </button>
+            );
+          }}
         </Show>
         <Picks offer={props.offer} picked={props.picked} disabled={props.busy} onPick={props.onPick} />
         <span class="top-gap" />

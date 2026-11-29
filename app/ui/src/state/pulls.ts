@@ -82,6 +82,6 @@ export const refreshReview = () => refetchReview();
 
 /** Asks again for what was not asked for a moment ago: for when Home comes back on screen. */
 export function refreshOld() {
-  if (!pulls.loading && Date.now() - askedAt > 10_000) void refetch();
+  if (!pulls.loading && Date.now() - askedAt > 60_000) void refetch();
   if (!toReview.loading && Date.now() - reviewAt > 60_000) void refetchReview();
 }

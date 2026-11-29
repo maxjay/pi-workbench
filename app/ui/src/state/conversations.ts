@@ -7,6 +7,7 @@ import type { Agent } from '../protocol/Agent';
 import type { Conversation } from '../protocol/Conversation';
 import type { Entry } from '../protocol/Entry';
 import type { Offer } from '../protocol/Offer';
+import type { Picture } from '../protocol/Picture';
 import { persisted, persistedStore } from './persisted';
 
 interface Open {
@@ -50,8 +51,14 @@ export async function refreshList(cwd: string) {
  * Starts a conversation with what you wrote, on the model and effort last picked. Returns its id.
  * `brief` is what the agent is told before anything you write.
  */
-export async function start(agent: Agent, cwd: string, text: string, brief: string | null = null) {
-  const params = { agent, cwd, text, ...picks[agent], brief };
+export async function start(
+  agent: Agent,
+  cwd: string,
+  text: string,
+  brief: string | null = null,
+  pictures: Picture[] = [],
+) {
+  const params = { agent, cwd, text, ...picks[agent], brief, pictures };
   const view = await ask({ method: 'conversation.start', params }, 'conversation');
   setOpen(view.state.id, { state: view.state, entries: view.entries });
   setLists(cwd, [view.state, ...(lists[cwd] ?? [])]);
@@ -65,8 +72,8 @@ export async function show(id: string) {
   setOpen(id, { state: view.state, entries: view.entries });
 }
 
-export const send = (id: string, text: string) =>
-  ask({ method: 'conversation.send', params: { id, text } }, 'done');
+export const send = (id: string, text: string, pictures: Picture[] = []) =>
+  ask({ method: 'conversation.send', params: { id, text, pictures } }, 'done');
 
 /**
  * What the agent ends its turn with: the last thing it wrote after entry `from`.

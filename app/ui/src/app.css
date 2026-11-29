@@ -18,7 +18,7 @@ body,
 body {
   background: var(--paper);
   color: var(--ink);
-  font: 13px / 1.5 var(--mono);
+  font: calc(13px * var(--text)) / 1.5 var(--mono);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -142,7 +142,7 @@ svg.glyph {
 .top-status {
   display: flex;
   align-items: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -191,7 +191,7 @@ svg.glyph {
 }
 
 .section h2 {
-  font-size: 22px;
+  font-size: calc(22px * var(--text));
 }
 
 .facts {
@@ -254,7 +254,7 @@ svg.glyph {
 }
 
 .mark {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .mark[data-state="working"] {
@@ -366,14 +366,14 @@ svg.glyph {
 }
 
 .table-name {
-  font-size: 14px;
+  font-size: calc(14px * var(--text));
   font-weight: 500;
 }
 
 /* A few quiet words after a name: that a pull request is a draft, where a codespace's folder is. */
 .table-aside {
   margin-left: 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   font-weight: 400;
   color: var(--dim);
 }
@@ -409,9 +409,10 @@ svg.glyph {
 /* Left: lists. Middle: what you picked, terminals under it. Right: the agent.
    While nothing is open in the middle, the agent has it. */
 .columns {
+  position: relative;
   height: 100%;
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr) 400px;
+  grid-template-columns: var(--left, 320px) minmax(0, 1fr) var(--chat, 400px);
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-areas:
     "left middle chat"
@@ -441,6 +442,53 @@ svg.glyph {
 
 .left-note {
   padding: 6px 20px;
+}
+
+/* One kind of change, as source control lists them: its name folds it away. */
+.changes {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+
+.changes-head {
+  height: 28px;
+  gap: 6px;
+  padding: 0 20px 0 12px;
+  font-weight: 600;
+}
+
+.changes-arrow {
+  flex-shrink: 0;
+  color: var(--dim);
+  transform: rotate(90deg);
+}
+
+.changes-head[aria-expanded="false"] .changes-arrow {
+  transform: none;
+}
+
+.changes-count {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--picked);
+  color: var(--quiet-ink);
+  font-size: calc(11px * var(--text));
+  font-weight: 400;
+  text-align: center;
+}
+
+.changes-row {
+  padding-left: 28px;
+}
+
+/* The folder a changed file is in, after its name. */
+.changes-dir {
+  margin-left: 8px;
+  color: var(--dim);
+  font-size: calc(12px * var(--text));
 }
 
 /* A repo's name over its changes, in a codespace that holds several. */
@@ -495,6 +543,170 @@ svg.glyph {
   flex-direction: column;
 }
 
+/* The middle: groups of tabs, split side by side or one above the other. */
+.middle > *,
+.split-part {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.split {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.split[data-dir="row"] {
+  flex-direction: row;
+}
+
+.split[data-dir="column"] {
+  flex-direction: column;
+}
+
+.group {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* With more than one group, the one files open in says so on its strip. */
+.group[data-focused="true"] > .strip {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* A narrow group's tabs scroll sideways. */
+.group > .strip {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.group > .strip > * {
+  flex-shrink: 0;
+}
+
+/* Where a dragged tab would go: half the group on an edge, all of it in the middle. */
+.drop {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+}
+
+.drop-zone {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  transition: inset 80ms ease-out;
+}
+
+.drop-zone[data-edge="left"] {
+  inset: 0 50% 0 0;
+}
+
+.drop-zone[data-edge="right"] {
+  inset: 0 0 0 50%;
+}
+
+.drop-zone[data-edge="top"] {
+  inset: 0 0 50% 0;
+}
+
+.drop-zone[data-edge="bottom"] {
+  inset: 50% 0 0 0;
+}
+
+/* A line to drag. It is thin to see, and wider to catch with the pointer. */
+.divider {
+  position: absolute;
+  z-index: 5;
+}
+
+.divider::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.divider[data-axis="x"] {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  cursor: col-resize;
+}
+
+.divider[data-axis="x"]::after {
+  inset: 0 -4px;
+}
+
+.divider[data-axis="y"] {
+  left: 0;
+  right: 0;
+  height: 1px;
+  cursor: row-resize;
+}
+
+.divider[data-axis="y"]::after {
+  inset: -4px 0;
+}
+
+.divider:hover,
+.divider:active {
+  background: var(--accent);
+}
+
+/* Between two groups it is the line between them. */
+.split > .divider {
+  position: relative;
+  flex: 0 0 1px;
+  background: var(--line);
+}
+
+.split > .divider:hover,
+.split > .divider:active {
+  background: var(--accent);
+}
+
+.divider-left {
+  left: calc(var(--left, 320px) - 1px);
+}
+
+.divider-chat {
+  right: calc(var(--chat, 400px) - 1px);
+}
+
+.divider-terms {
+  top: -1px;
+}
+
+/* While a line is dragged, nothing is selected and nothing else takes the pointer. */
+body[data-dragging] {
+  user-select: none;
+}
+
+body[data-dragging="x"] {
+  cursor: col-resize;
+}
+
+body[data-dragging="y"] {
+  cursor: row-resize;
+}
+
+body[data-dragging] iframe,
+body[data-dragging] .xterm,
+body[data-dragging] .cm-editor {
+  pointer-events: none;
+}
+
 .columns[data-chat="middle"] .middle {
   display: none;
 }
@@ -511,13 +723,67 @@ svg.glyph {
   display: none;
 }
 
+/* The file, and beside it, when changes are shown side by side, the file as it was. */
+.editor-sides {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.editor-sides[data-hidden="true"] {
+  display: none;
+}
+
 .editor-host {
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 
-.editor-host[data-hidden="true"] {
+.editor-was {
+  border-right: 1px solid var(--line);
+}
+
+.editor-was[hidden] {
   display: none;
+}
+
+/* Over a changed file: what its changes are since, and how they are shown. */
+.editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: calc(12px * var(--text));
+}
+
+.editor-bar-back {
+  margin-left: 10px;
+}
+
+.editor-layout {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+}
+
+.editor-layout > button {
+  height: 22px;
+  padding: 0 10px;
+  color: var(--dim);
+}
+
+.editor-layout > button + button {
+  border-left: 1px solid var(--line);
+}
+
+.editor-layout > button[aria-pressed="true"] {
+  background: var(--picked);
+  color: var(--ink);
 }
 
 .editor-note {
@@ -584,7 +850,7 @@ svg.glyph {
   outline: 0;
   color: var(--ink);
   font: inherit;
-  font-size: 14px;
+  font-size: calc(14px * var(--text));
 }
 
 .palette-rows {
@@ -611,7 +877,7 @@ svg.glyph {
 }
 
 .palette-group {
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .palette-none {
@@ -644,6 +910,7 @@ svg.glyph {
 /* Terminals, under the editor */
 
 .terminals {
+  position: relative;
   grid-area: terms;
   min-width: 0;
   display: flex;
@@ -656,7 +923,7 @@ svg.glyph {
 }
 
 .terminals-body {
-  height: 220px;
+  height: var(--terms, 220px);
   padding: 0 0 8px 20px;
   border-top: 1px solid var(--line);
 }
@@ -673,7 +940,7 @@ svg.glyph {
 .strip-note {
   display: flex;
   align-items: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .strip-tab:disabled {
@@ -730,7 +997,7 @@ svg.glyph {
 
 .chat-busy {
   align-self: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--working);
 }
 
@@ -768,17 +1035,27 @@ svg.glyph {
   padding: 20px 14px 20px 20px;
 }
 
-/* In the middle the conversation keeps a width that reads well. */
+/* Beside other things the conversation keeps a width that reads well. */
 .chat-entries,
 .chat-foot > * {
   width: min(760px, 100%);
   margin: 0 auto;
 }
 
+/* With the middle to itself it fills it, as a terminal would. */
+.columns[data-chat="middle"] :is(.chat-entries, .chat-foot > *) {
+  width: 100%;
+}
+
+.columns[data-chat="middle"] :is(.chat-log, .chat-foot) {
+  padding-left: 32px;
+  padding-right: 32px;
+}
+
 .chat-entries {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 /* What you said is a block of its own. What the agent did follows under its name. */
@@ -786,7 +1063,8 @@ svg.glyph {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 2px 0 2px 12px;
+  padding: 8px 12px;
+  background: var(--ground);
   border-left: 2px solid var(--accent);
 }
 
@@ -795,7 +1073,7 @@ svg.glyph {
 .chat-entries .markdown,
 .chat-empty {
   font-family: var(--display);
-  font-size: 15px;
+  font-size: calc(15px * var(--text));
   line-height: 1.5;
 }
 
@@ -808,15 +1086,15 @@ svg.glyph {
   color: var(--ink);
 }
 
+/* Who speaks: small, but dark enough to read. */
 .entry-who,
 .entry-agent {
-  font-size: 12px;
-  color: var(--dim);
+  font-size: calc(12px * var(--text));
+  color: var(--quiet-ink);
 }
 
 .entry-agent {
   margin-bottom: -8px;
-  color: var(--agent);
 }
 
 .entry-you {
@@ -832,7 +1110,7 @@ svg.glyph {
 .fold {
   display: flex;
   flex-direction: column;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .fold-head {
@@ -922,7 +1200,7 @@ svg.glyph {
   flex-direction: column;
   background: var(--ground);
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: calc(13px * var(--text));
   line-height: 1.55;
 }
 
@@ -933,7 +1211,7 @@ svg.glyph {
   height: 28px;
   padding: 0 4px 0 12px;
   color: var(--dim);
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .code .code-copy,
@@ -1027,7 +1305,7 @@ svg.glyph {
 .markdown h1,
 .markdown h2,
 .markdown h3 {
-  font-size: 16px;
+  font-size: calc(16px * var(--text));
 }
 
 .markdown ul,
@@ -1048,15 +1326,57 @@ svg.glyph {
 
 .markdown code {
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: calc(13px * var(--text));
 }
 
 .markdown pre code {
   font-size: inherit;
 }
 
+/* Code in a line is in ink, like the words: only its letters say it is code. */
 .markdown :not(pre) > code {
-  color: var(--syn-string);
+  color: var(--ink);
+}
+
+/* A file it names, to open. */
+.markdown .file-ref {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+}
+
+.markdown .file-ref:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Where the agent works, under the box: the folder, and at the other end its branch. */
+.chat-under {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 2px 0 0;
+  font-family: var(--mono);
+  font-size: calc(11.5px * var(--text));
+  color: var(--dim);
+}
+
+.chat-under > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-branch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.chat-branch svg {
+  flex-shrink: 0;
 }
 
 .markdown a {
@@ -1065,12 +1385,92 @@ svg.glyph {
   text-underline-offset: 3px;
 }
 
+/* Pictures you put with what you wrote: small, and whole on a click. */
+.entry-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.entry-picture {
+  padding: 0;
+  border: 1px solid var(--line);
+  background: none;
+  cursor: zoom-in;
+}
+
+.entry-picture img {
+  display: block;
+  max-width: 240px;
+  max-height: 160px;
+  object-fit: contain;
+}
+
+.entry-picture[data-whole] {
+  cursor: zoom-out;
+}
+
+.entry-picture[data-whole] img {
+  max-width: 100%;
+  max-height: none;
+}
+
+/* The pictures waiting to go with what you write, and where a dropped one lands. */
+.composer-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.composer-picture {
+  position: relative;
+  border: 1px solid var(--line);
+}
+
+.composer-picture img {
+  display: block;
+  height: 64px;
+  max-width: 160px;
+  object-fit: cover;
+}
+
+.composer-picture-drop {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+  line-height: 1;
+}
+
+.composer[data-over] {
+  outline: 1px dashed var(--accent);
+  outline-offset: 4px;
+}
+
+.composer-attach {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  color: var(--dim);
+}
+
+.composer-attach:hover {
+  color: var(--ink);
+}
+
 /* Where you write: no box, a line above it. */
 .chat-foot {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  padding: 0 20px;
+  padding: 0 20px 10px;
   border-top: 1px solid var(--line);
 }
 
@@ -1081,20 +1481,97 @@ svg.glyph {
 }
 
 .composer {
+  position: relative;
   display: flex;
   flex-direction: column;
 }
 
+/* What can be picked as you write: above the box, as wide as it. */
+.suggest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 -6px 20px color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.suggest-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 12px;
+  text-align: left;
+}
+
+.suggest-row[aria-selected="true"] {
+  background: var(--hover);
+}
+
+.suggest-label {
+  flex-shrink: 0;
+  font-family: var(--mono);
+}
+
+.suggest-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The box you write in, over its own words drawn again: the box's are clear, so a file or
+   command it names shows as a chip from behind. Both wrap and scroll alike. */
+.composer-field {
+  position: relative;
+  display: flex;
+}
+
+.composer-text,
+.composer-mirror {
+  margin: 0;
+  border: 0;
+  font-family: var(--display);
+  font-size: calc(15px * var(--text));
+  line-height: 1.5;
+  letter-spacing: normal;
+  padding: 12px 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  scrollbar-gutter: stable;
+}
+
 .composer-text {
+  position: relative;
+  flex: 1;
   resize: none;
   background: none;
-  border: 0;
   outline: 0;
+  color: transparent;
+  caret-color: var(--ink);
+}
+
+.composer-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
   color: var(--ink);
-  font-family: var(--display);
-  font-size: 15px;
-  line-height: 1.5;
-  padding: 12px 0 4px;
+}
+
+.composer-chip {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--ink));
 }
 
 .composer-text::placeholder {
@@ -1107,7 +1584,7 @@ svg.glyph {
   align-items: center;
   gap: 10px;
   margin-left: -8px;
-  padding: 0 0 12px;
+  padding: 0 0 8px;
 }
 
 /* What the agent is told you are on. */
@@ -1116,7 +1593,7 @@ svg.glyph {
   align-items: center;
   gap: 6px;
   padding-top: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -1131,10 +1608,31 @@ svg.glyph {
   text-align: center;
 }
 
-.composer-agents {
+/* Which agent a new conversation starts with, flipped with a click. */
+.composer-agent {
   display: flex;
-  border: 0;
+  align-items: center;
+  gap: 6px;
   height: 28px;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+  color: var(--agent);
+  font: inherit;
+  font-size: calc(12px * var(--text));
+  cursor: pointer;
+}
+
+.composer-agent svg {
+  color: var(--dim);
+}
+
+.composer-agent:hover {
+  background: var(--hover);
+}
+
+.composer-agent:hover svg {
+  color: var(--ink);
 }
 
 .hidden-label {
@@ -1155,7 +1653,7 @@ svg.glyph {
 
 .ask-label {
   color: var(--asking);
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .ask-message {
@@ -1199,7 +1697,7 @@ svg.glyph {
 
 .ask-line-box label {
   font-family: var(--display);
-  font-size: 32px;
+  font-size: calc(32px * var(--text));
   font-weight: 500;
   line-height: 1;
   color: var(--dim);
@@ -1214,7 +1712,7 @@ svg.glyph {
   outline: 0;
   color: var(--ink);
   font: inherit;
-  font-size: 16px;
+  font-size: calc(16px * var(--text));
 }
 
 /* Settings */
@@ -1229,7 +1727,7 @@ svg.glyph {
 
 /* A folder's path in Settings, written where it is shown. */
 .setting-folder {
-  font-size: 13px;
+  font-size: calc(13px * var(--text));
 }
 
 .top-settings {
@@ -1296,64 +1794,17 @@ svg.glyph {
   min-width: 0;
 }
 
-.new-pull {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  padding: 32px 40px;
-}
-
-.new-pull > * {
-  width: min(760px, 100%);
-}
-
 .field label {
   color: var(--dim);
-  font-size: 12px;
-}
-
-.new-pull-title {
-  height: 44px;
-  background: none;
-  border: 0;
-  border-bottom: 1px solid var(--ink);
-  outline: 0;
-  color: var(--ink);
-  font-family: var(--display);
-  font-size: 22px;
-  font-weight: 500;
-}
-
-.new-pull-body {
-  resize: vertical;
-  min-height: 180px;
-  padding: 14px 16px;
-  background: none;
-  border: 1px solid var(--line);
-  outline: 0;
-  color: var(--ink);
-  font: inherit;
-  line-height: 22px;
-}
-
-.new-pull-body:focus {
-  border-color: var(--dim);
-}
-
-.new-pull-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 /* The model and effort where you write */
 
+/* As wide as what is picked, not as its longest choice. */
 .pick {
   appearance: none;
+  field-sizing: content;
   max-width: 24ch;
   height: 28px;
   padding: 0 6px;
@@ -1362,7 +1813,7 @@ svg.glyph {
   outline: 0;
   color: var(--dim);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   text-overflow: ellipsis;
   cursor: pointer;
 }
@@ -1392,7 +1843,7 @@ svg.glyph {
   height: 28px;
   padding: 0 8px;
   color: var(--dim);
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   white-space: nowrap;
 }
 
@@ -1411,25 +1862,6 @@ svg.glyph {
   opacity: 0.6;
 }
 
-/* A branch's pull request, in a codespace's Changes */
-
-.branch-pull {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 20px 10px;
-}
-
-.branch-pull-open {
-  height: 30px;
-  padding: 0 20px;
-  margin-bottom: 6px;
-}
-
-.left .branch-pull .button {
-  height: 28px;
-}
-
 /* A field is a line to write on, not a box. */
 .field {
   display: flex;
@@ -1443,7 +1875,7 @@ svg.glyph {
   outline: 0;
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .field:focus {
@@ -1514,13 +1946,13 @@ svg.glyph {
 
 .filter-head {
   padding: 12px 16px 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .filter-kind {
   width: 52px;
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
 }
 
 .filter .palette-title {
@@ -1531,7 +1963,7 @@ svg.glyph {
 /* What a click on the line does. */
 .filter-word {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   color: var(--dim);
 }
 
@@ -1592,7 +2024,7 @@ svg.glyph {
 /* Where the file is, to read it somewhere else. */
 .log-file {
   margin-right: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   user-select: text;
 }
 
@@ -1612,7 +2044,7 @@ svg.glyph {
 .log-row {
   padding: 2px 20px 2px calc(20px + 14ch);
   text-indent: -14ch;
-  font-size: 12px;
+  font-size: calc(12px * var(--text));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1638,4 +2070,41 @@ svg.glyph {
   margin-bottom: 14px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
+}
+
+/* On or off: a knob that slides, and the word for where it is. */
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.switch-knob {
+  position: relative;
+  width: 30px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--faint);
+  transition: background 0.15s;
+}
+
+.switch-knob::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--paper);
+  transition: transform 0.15s;
+}
+
+.switch[aria-checked="true"] .switch-knob {
+  background: var(--ok);
+}
+
+.switch[aria-checked="true"] .switch-knob::after {
+  transform: translateX(14px);
 }

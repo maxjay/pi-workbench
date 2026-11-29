@@ -126,12 +126,29 @@ export function Log(props: {
                           )}
                         </Show>
                       </span>
-                      <p class="entry-you">{you(e().text).text}</p>
+                      <Show when={e().pictures?.length}>
+                        <div class="entry-pictures">
+                          <For each={e().pictures}>
+                            {(picture) => <Picture mime={picture.mime} data={picture.data} />}
+                          </For>
+                        </div>
+                      </Show>
+                      <Show when={you(e().text).text}>
+                        <p class="entry-you">{you(e().text).text}</p>
+                      </Show>
                     </div>
                   )}
                 </Match>
                 <Match when={entry.kind === 'text' && entry}>
-                  {(e) => <Markdown text={props.dress ? props.dress.agent(e().text) : e().text} />}
+                  {(e) => (
+                    <Markdown
+                      text={props.dress ? props.dress.agent(e().text) : e().text}
+                      // A file it names is in its folder, unless the path says where.
+                      onFile={(path) =>
+                        props.onOpenFile(path.startsWith('/') ? path : `${props.cwd}/${path}`)
+                      }
+                    />
+                  )}
                 </Match>
                 <Match when={entry.kind === 'thinking' && entry}>
                   {(e) => (
@@ -318,5 +335,21 @@ function ToolRow(props: { tool: Tool; cwd: string; onOpenFile: (path: string) =>
         </>
       )}
     </Fold>
+  );
+}
+
+/** A picture you put with what you wrote. A click shows it whole, and another puts it back. */
+function Picture(props: { mime: string; data: string }) {
+  const [whole, setWhole] = createSignal(false);
+  return (
+    <button
+      type="button"
+      class="entry-picture"
+      data-whole={whole() || undefined}
+      aria-label={whole() ? 'Show the picture small' : 'Show the picture whole'}
+      onClick={() => setWhole(!whole())}
+    >
+      <img src={`data:${props.mime};base64,${props.data}`} alt="" />
+    </button>
   );
 }

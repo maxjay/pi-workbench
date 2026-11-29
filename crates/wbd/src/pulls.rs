@@ -8,8 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use protocol::{
-    Asked, Codespace, Person, PullBefore, PullRequest, PullRow, PullView, RepoName, RepoPick,
-    Reviewing, Team,
+    Asked, Codespace, Person, PullRequest, PullRow, RepoName, RepoPick, Reviewing, Team,
 };
 use serde_json::{Value, json};
 
@@ -423,10 +422,6 @@ impl Pulls {
 
 /// A folder's branch and its pull request: dova's `status`. With `pr`, that
 /// pull request and the runs on its branch, whatever the folder is on.
-pub async fn status(dova: &Dova, dir: &str) -> Result<PullView, Error> {
-    shape(dova.call("status", dir, json!({})).await?)
-}
-
 /// Answers a thread. With `resolve`, the same call resolves it.
 pub async fn reply(
     dova: &Dova,
@@ -456,30 +451,6 @@ pub async fn resolve(
 }
 
 /// What a pull request from the folder's branch would hold: dova's `summarize`.
-pub async fn before(dova: &Dova, dir: &str) -> Result<PullBefore, Error> {
-    shape(dova.call("summarize", dir, json!({})).await?)
-}
-
-/// Opens a pull request from the folder's branch. dova attaches the work
-/// items linked to the branch, and uploads pictures the description names.
-pub async fn create(
-    dova: &Dova,
-    dir: &str,
-    title: &str,
-    body: &str,
-    draft: bool,
-) -> Result<PullRequest, Error> {
-    let params = json!({ "title": title, "body": body, "draft": draft });
-    shape(dova.call("pr.create", dir, params).await?)
-}
-
-pub async fn link(dova: &Dova, dir: &str, ids: &[u64]) -> Result<(), Error> {
-    let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
-    dova.call("link", dir, json!({ "ids": ids }))
-        .await
-        .map(|_| ())
-}
-
 /// What dova returned, read as the shape the page is sent.
 fn shape<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Error> {
     serde_json::from_value(value)

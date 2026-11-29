@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use protocol::{Agent, Ask, Conversation, ConversationView, Entry, Event};
+use protocol::{Agent, Ask, Conversation, ConversationView, Entry, Event, Picture};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -25,6 +25,7 @@ use crate::error::Error;
 use crate::files::{self, now};
 use crate::fold::{Folded, Update};
 use crate::log::{self, LogKind};
+use crate::places::Places;
 use crate::{repos, wb};
 
 /// How often what an agent says goes to the page. A reply streaming word
@@ -43,6 +44,8 @@ pub struct Conversations {
     env: Arc<Vec<(String, String)>>,
     /// To tell an agent what codespace it is in.
     codespaces: Arc<Codespaces>,
+    /// Whether Claude Code is started to ask before it acts.
+    places: Arc<Places>,
 }
 
 /// A conversation whose agent is running.
@@ -74,6 +77,7 @@ impl Conversations {
         out: UnboundedSender<String>,
         env: Vec<(String, String)>,
         codespaces: Arc<Codespaces>,
+        places: Arc<Places>,
     ) -> Self {
         Conversations {
             dir: data_dir.join("conversations"),
@@ -81,6 +85,7 @@ impl Conversations {
             out,
             env: Arc::new(env),
             codespaces,
+            places,
         }
     }
 
@@ -159,11 +164,13 @@ impl Conversations {
     }
 
     /// Starts a conversation in a folder with what you wrote.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start(
         &self,
         agent: Agent,
         cwd: &str,
         text: &str,
+        pictures: &[Picture],
         model: Option<String>,
         effort: Option<String>,
         brief: Option<String>,
@@ -185,7 +192,7 @@ impl Conversations {
         };
         let id = state.id.clone();
         let live = self.run(Folded::new(state, Vec::new()), false, brief)?;
-        self.say(&id, &live, text).await?;
+        self.say(&id, &live, text, pictures).await?;
         Ok(live.folded.lock().expect("not poisoned").view())
     }
 
@@ -202,7 +209,7 @@ impl Conversations {
     }
 
     /// Says something in a conversation, starting its agent again if it isn't running.
-    pub async fn send(&self, id: &str, text: &str) -> Result<(), Error> {
+    pub async fn send(&self, id: &str, text: &str, pictures: &[Picture]) -> Result<(), Error> {
         let live = match self.get(id) {
             Some(live) => live,
             None => {
@@ -210,7 +217,7 @@ impl Conversations {
                 self.run(Folded::new(saved.state, saved.entries), true, saved.brief)?
             }
         };
-        self.say(id, &live, text).await
+        self.say(id, &live, text, pictures).await
     }
 
     /// Picks a conversation's model and effort. A running agent changes
@@ -338,11 +345,20 @@ impl Conversations {
     }
 
     /// Writes what you said, to the page, to the file and to the agent.
-    async fn say(&self, id: &str, live: &Arc<Live>, text: &str) -> Result<(), Error> {
-        live.folded.lock().expect("not poisoned").you(text, now());
+    async fn say(
+        &self,
+        id: &str,
+        live: &Arc<Live>,
+        text: &str,
+        pictures: &[Picture],
+    ) -> Result<(), Error> {
+        live.folded
+            .lock()
+            .expect("not poisoned")
+            .you(text, pictures, now());
         self.tell(id, live);
         self.save(live);
-        write(live, agent::prompt(live.agent, text)).await
+        write(live, agent::prompt(live.agent, text, pictures)).await
     }
 
     /// Starts the agent's process for a conversation, and hears it until it ends.
@@ -358,11 +374,21 @@ impl Conversations {
             (Some(brief), None) => Some(brief.to_string()),
             (None, note) => note,
         };
-        let mut child = agent::command(agent, &id, cwd, resume, model, effort, told.as_deref())
-            .envs(self.env.iter().cloned())
-            .env("WB_CONVERSATION", &id)
-            .spawn()
-            .map_err(|err| Error::Agent(format!("couldn't start {}: {err}", name(agent))))?;
+        let asks = self.places.claude_asks();
+        let mut child = agent::command(
+            agent,
+            &id,
+            cwd,
+            resume,
+            model,
+            effort,
+            told.as_deref(),
+            asks,
+        )
+        .envs(self.env.iter().cloned())
+        .env("WB_CONVERSATION", &id)
+        .spawn()
+        .map_err(|err| Error::Agent(format!("couldn't start {}: {err}", name(agent))))?;
         let started = format!("{} started in {}", name(agent), cwd.display());
         log::note(LogKind::Run, &started);
         let live = Arc::new(Live {

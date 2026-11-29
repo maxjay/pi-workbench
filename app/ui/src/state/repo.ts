@@ -117,6 +117,6 @@ export async function readFolder(dir: string, path: string) {
 export const allFiles = (dir: string) => ask({ method: 'files.list', params: { dir } }, 'files');
 
 /** A file as the last commit has it, or null. */
-export async function original(path: string) {
-  return (await ask({ method: 'git.original', params: { path } }, 'original')).text;
+export async function original(path: string, at?: string) {
+  return (await ask({ method: 'git.original', params: { path, at: at ?? null } }, 'original')).text;
 }

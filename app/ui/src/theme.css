@@ -8,6 +8,10 @@
 :root {
   color-scheme: light dark;
 
+  /* How big text is drawn: every size of text is this times its own. Ctrl with the wheel, or
+     Ctrl = and Ctrl -, changes it (state/text.ts). */
+  --text: 1;
+
   /* The four surfaces of maxjay.dev. */
   --paper: light-dark(#f2f0e9, #0e0f0d);
   --ink: light-dark(#14140f, #ecebe4);

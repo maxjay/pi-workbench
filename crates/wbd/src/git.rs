@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use protocol::{GitFile, GitMark, GitStatus, GitSummary};
+use protocol::{GitBase, GitFile, GitMark, GitStatus, GitSummary};
 use tokio::process::Command;
 
 use crate::log::{self, LogKind};
@@ -92,7 +92,7 @@ pub async fn status(dir: &Path) -> Option<GitStatus> {
         ],
     )
     .await?;
-    let (branch, changed) = parse_status(&String::from_utf8_lossy(&listed));
+    let (branch, staged, changed) = parse_status(&String::from_utf8_lossy(&listed));
     let (added, removed) = match git(dir, &["diff", "--numstat", "HEAD", "--", "."]).await {
         Some(numstat) => parse_numstat(&String::from_utf8_lossy(&numstat)),
         // No commit yet: everything is new, and nothing is counted.
@@ -108,25 +108,93 @@ pub async fn status(dir: &Path) -> Option<GitStatus> {
                 .map(Path::to_path_buf)
         })
         .unwrap_or_default();
-    let files: Vec<GitFile> = changed
-        .into_iter()
-        .filter_map(|(path, mark)| {
-            let path = Path::new(&path).strip_prefix(&inside).ok()?;
-            Some(GitFile {
-                path: path.display().to_string(),
-                mark,
+    let here = |listed: Listed| -> Vec<GitFile> {
+        listed
+            .into_iter()
+            .filter_map(|(path, mark)| {
+                let path = Path::new(&path).strip_prefix(&inside).ok()?;
+                Some(GitFile {
+                    path: path.display().to_string(),
+                    mark,
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
+    let (staged, files) = (here(staged), here(changed));
     Some(GitStatus {
         summary: GitSummary {
             branch,
-            files: files.len() as u32,
+            files: (staged.len() + files.len()) as u32,
             added,
             removed,
         },
+        staged,
         files,
+        base: base(dir).await,
     })
+}
+
+/// What this branch's commits changed since it left the branch it came from: the one `origin`
+/// names as its own, or else `main` or `master`. Paths are relative to `dir`.
+async fn base(dir: &Path) -> Option<GitBase> {
+    let name = match git(dir, &["rev-parse", "--abbrev-ref", "origin/HEAD"]).await {
+        Some(name) => String::from_utf8_lossy(&name).trim().to_string(),
+        None => {
+            let mut found = None;
+            for name in ["origin/main", "origin/master", "main", "master"] {
+                if git(dir, &["rev-parse", "--verify", "--quiet", name])
+                    .await
+                    .is_some()
+                {
+                    found = Some(name.to_string());
+                    break;
+                }
+            }
+            found?
+        }
+    };
+    let fork = git(dir, &["merge-base", &name, "HEAD"]).await?;
+    let fork = String::from_utf8_lossy(&fork).trim().to_string();
+    let commits = git(dir, &["rev-list", "--count", &format!("{fork}..HEAD")]).await?;
+    let commits = String::from_utf8_lossy(&commits).trim().parse().ok()?;
+    if commits == 0 {
+        return None;
+    }
+    let listed = git(
+        dir,
+        &["diff", "--name-status", "--relative", "-z", &fork, "HEAD"],
+    )
+    .await?;
+    Some(GitBase {
+        name,
+        fork,
+        commits,
+        files: parse_name_status(&String::from_utf8_lossy(&listed)),
+    })
+}
+
+/// Each file `diff --name-status -z` names, with its mark. A rename names the old path, then
+/// the new one, which is the one kept.
+fn parse_name_status(text: &str) -> Vec<GitFile> {
+    let mut entries = text.split('\0').filter(|entry| !entry.is_empty());
+    let mut files = Vec::new();
+    while let (Some(code), Some(mut path)) = (entries.next(), entries.next()) {
+        let mark = match code.as_bytes()[0] {
+            b'A' => GitMark::Added,
+            b'D' => GitMark::Deleted,
+            b'R' | b'C' => {
+                path = entries.next().unwrap_or(path);
+                GitMark::Renamed
+            }
+            b'U' => GitMark::Conflicted,
+            _ => GitMark::Modified,
+        };
+        files.push(GitFile {
+            path: path.to_string(),
+            mark,
+        });
+    }
+    files
 }
 
 /// The files under `dir` that git tracks or would track, relative to `dir`:
@@ -158,23 +226,32 @@ pub async fn origin(dir: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&url).trim().to_string())
 }
 
-/// A file as the last commit has it. None when it isn't in it, or isn't text.
-pub async fn original(path: &Path) -> Option<String> {
+/// A file as a commit has it: `at`, or else the last one. None when it isn't in it, or isn't
+/// text.
+pub async fn original(path: &Path, at: Option<&str>) -> Option<String> {
     let dir = path.parent()?;
     let name = path.file_name()?.to_str()?;
-    let bytes = git(dir, &["show", &format!("HEAD:./{name}")]).await?;
+    let at = at.unwrap_or("HEAD");
+    // Only a commit's name: nothing git could read as an option.
+    if at.starts_with('-') {
+        return None;
+    }
+    let bytes = git(dir, &["show", &format!("{at}:./{name}")]).await?;
     if bytes.contains(&0) {
         return None;
     }
     String::from_utf8(bytes).ok()
 }
 
-/// The branch from `status --branch`'s first entry, and each changed file
-/// with its mark. Entries end in NUL; a rename's old name follows it.
-fn parse_status(text: &str) -> (String, Vec<(String, GitMark)>) {
+type Listed = Vec<(String, GitMark)>;
+
+/// The branch from `status --branch`'s first entry, then each file as staged and each as
+/// changed but not staged, with its mark: a file can be both. Entries end in NUL; a rename's
+/// old name follows it.
+fn parse_status(text: &str) -> (String, Listed, Listed) {
     let mut entries = text.split('\0').filter(|entry| !entry.is_empty());
     let mut branch = String::new();
-    let mut files = Vec::new();
+    let (mut staged, mut changed) = (Vec::new(), Vec::new());
     while let Some(entry) = entries.next() {
         if let Some(head) = entry.strip_prefix("## ") {
             branch = branch_name(head);
@@ -185,20 +262,35 @@ fn parse_status(text: &str) -> (String, Vec<(String, GitMark)>) {
         }
         let (code, path) = entry.split_at(3);
         let (x, y) = (code.as_bytes()[0], code.as_bytes()[1]);
-        let mark = match (x, y) {
-            (b'?', _) => GitMark::Untracked,
-            (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => GitMark::Conflicted,
-            (b'R', _) | (b'C', _) => {
-                entries.next();
-                GitMark::Renamed
+        let path = path.to_string();
+        match (x, y) {
+            (b'?', _) => changed.push((path, GitMark::Untracked)),
+            (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => {
+                changed.push((path, GitMark::Conflicted))
             }
-            (b'A', _) => GitMark::Added,
-            (b'D', _) | (_, b'D') => GitMark::Deleted,
-            _ => GitMark::Modified,
-        };
-        files.push((path.to_string(), mark));
+            _ => {
+                let mark = match x {
+                    b'R' | b'C' => {
+                        entries.next();
+                        Some(GitMark::Renamed)
+                    }
+                    b'A' => Some(GitMark::Added),
+                    b'D' => Some(GitMark::Deleted),
+                    b'M' | b'T' => Some(GitMark::Modified),
+                    _ => None,
+                };
+                if let Some(mark) = mark {
+                    staged.push((path.clone(), mark));
+                }
+                match y {
+                    b'D' => changed.push((path, GitMark::Deleted)),
+                    b'M' | b'T' => changed.push((path, GitMark::Modified)),
+                    _ => {}
+                }
+            }
+        }
     }
-    (branch, files)
+    (branch, staged, changed)
 }
 
 /// `main...origin/main [ahead 1]` is on main; `HEAD (no branch)` is on no
@@ -229,18 +321,46 @@ mod tests {
     #[test]
     fn reads_the_branch_and_the_files() {
         let text = "## fix/guest...origin/fix/guest [ahead 2]\0 M src/Order.java\0?? notes.md\0R  new.rs\0old.rs\0A  added.rs\0 D gone.rs\0UU both.rs\0";
-        let (branch, files) = parse_status(text);
+        let text = format!("{text}MM half.rs\0");
+        let (branch, staged, changed) = parse_status(&text);
         assert_eq!(branch, "fix/guest");
-        let marks: Vec<_> = files.iter().map(|(p, m)| (p.as_str(), *m)).collect();
+        let of = |all: &[(&str, GitMark)]| -> Listed {
+            all.iter().map(|(p, m)| (p.to_string(), *m)).collect()
+        };
         assert_eq!(
-            marks,
-            [
-                ("src/Order.java", GitMark::Modified),
-                ("notes.md", GitMark::Untracked),
+            staged,
+            of(&[
                 ("new.rs", GitMark::Renamed),
                 ("added.rs", GitMark::Added),
+                ("half.rs", GitMark::Modified),
+            ])
+        );
+        assert_eq!(
+            changed,
+            of(&[
+                ("src/Order.java", GitMark::Modified),
+                ("notes.md", GitMark::Untracked),
                 ("gone.rs", GitMark::Deleted),
                 ("both.rs", GitMark::Conflicted),
+                ("half.rs", GitMark::Modified),
+            ])
+        );
+    }
+
+    #[test]
+    fn reads_what_a_branch_changed() {
+        let text = "M\0src/a.rs\0A\0b.rs\0R087\0old.rs\0new.rs\0D\0gone.rs\0";
+        let files: Vec<_> = parse_name_status(text)
+            .into_iter()
+            .map(|f| (f.path, f.mark))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("src/a.rs".to_string(), GitMark::Modified),
+                ("b.rs".to_string(), GitMark::Added),
+                ("new.rs".to_string(), GitMark::Renamed),
+                ("gone.rs".to_string(), GitMark::Deleted),
             ]
         );
     }
@@ -307,10 +427,55 @@ mod tests {
             [("a.txt", GitMark::Modified), ("b.txt", GitMark::Untracked)]
         );
         assert_eq!(
-            original(&dir.path().join("src/a.txt")).await.as_deref(),
+            original(&dir.path().join("src/a.txt"), None)
+                .await
+                .as_deref(),
             Some("one\n")
         );
-        assert_eq!(original(&dir.path().join("src/b.txt")).await, None);
+        assert_eq!(original(&dir.path().join("src/b.txt"), None).await, None);
+        assert_eq!(status.base, None);
+
+        // A branch of its own, with a commit: what it changed since main.
+        run(&["checkout", "-qb", "work"]);
+        run(&["add", "."]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "second",
+        ]);
+        std::fs::write(dir.path().join("src/c.txt"), "staged\n").unwrap();
+        run(&["add", "src/c.txt"]);
+        let status = super::status(&dir.path().join("src")).await.unwrap();
+        let base = status.base.unwrap();
+        assert_eq!((base.name.as_str(), base.commits), ("main", 1));
+        // As the branch has it, and as it was where the branch began.
+        let a = dir.path().join("src/a.txt");
+        assert_eq!(original(&a, None).await.as_deref(), Some("one\ntwo\n"));
+        assert_eq!(
+            original(&a, Some(&base.fork)).await.as_deref(),
+            Some("one\n")
+        );
+        assert_eq!(original(&a, Some("--output=x")).await, None);
+        let files: Vec<_> = base
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.mark))
+            .collect();
+        assert_eq!(
+            files,
+            [("a.txt", GitMark::Modified), ("b.txt", GitMark::Added)]
+        );
+        let staged: Vec<_> = status
+            .staged
+            .iter()
+            .map(|f| (f.path.as_str(), f.mark))
+            .collect();
+        assert_eq!(staged, [("c.txt", GitMark::Added)]);
+        assert!(status.files.is_empty());
         let outside = tempfile::tempdir().unwrap();
         assert_eq!(super::status(outside.path()).await, None);
     }

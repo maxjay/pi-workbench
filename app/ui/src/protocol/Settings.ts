@@ -33,4 +33,9 @@ organizations: Array<string>,
 /**
  * True when you wrote them. False when they are the ones your clones are from.
  */
-organizationsWritten: boolean, };
+organizationsWritten: boolean, 
+/**
+ * Whether Claude Code asks you before it edits a file or runs a command. When not, it
+ * does anything without asking, as Pi does.
+ */
+claudeAsks: boolean, };

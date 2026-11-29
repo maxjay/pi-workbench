@@ -4,7 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use protocol::{Ask, Change, Conversation, ConversationView, Diff, Entry, Tone, Tool, ToolStatus};
+use protocol::{
+    Ask, Change, Conversation, ConversationView, Diff, Entry, Picture, Tone, Tool, ToolStatus,
+};
 use serde_json::Value;
 
 /// One thing an agent said, in the workbench's own words. Each driver turns
@@ -70,10 +72,11 @@ impl Folded {
         }
     }
 
-    /// What you wrote. The agent is working from here until its turn ends.
-    pub fn you(&mut self, text: &str, now: u64) {
+    /// What you wrote, with its pictures. The agent is working from here until its turn ends.
+    pub fn you(&mut self, text: &str, pictures: &[Picture], now: u64) {
         self.push(Entry::You {
             text: text.to_string(),
+            pictures: pictures.to_vec(),
         });
         self.state.busy = true;
         self.state.stopped = None;
@@ -301,7 +304,7 @@ mod tests {
     #[test]
     fn text_grows_in_place_and_a_tool_starts_a_new_entry() {
         let mut f = folded();
-        f.you("Fix it", 1);
+        f.you("Fix it", &[], 1);
         f.apply(Update::Text("Look".into()), 2);
         f.apply(Update::Text("ing.".into()), 2);
         f.apply(
@@ -371,7 +374,7 @@ mod tests {
     #[test]
     fn tells_what_changed_once() {
         let mut f = folded();
-        f.you("Hi", 5);
+        f.you("Hi", &[], 5);
         f.apply(Update::Text("Hel".into()), 6);
         let first = f.take();
         assert_eq!(first.len(), 3);
@@ -392,7 +395,7 @@ mod tests {
     #[test]
     fn a_turn_ends_with_its_failure_and_clears_the_question() {
         let mut f = folded();
-        f.you("Hi", 1);
+        f.you("Hi", &[], 1);
         f.apply(
             Update::Ask {
                 ask: Ask {

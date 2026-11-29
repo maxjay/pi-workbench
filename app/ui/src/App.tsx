@@ -1,5 +1,6 @@
 // The window: one row on top, and the page of the tab you are on. Ctrl K
-// goes anywhere. Ctrl W closes the tab. Ctrl comma opens Settings.
+// goes anywhere. Ctrl W closes the tab. Ctrl comma opens Settings. Ctrl with
+// the wheel, = or - makes text bigger or smaller, and Ctrl 0 puts it back (state/text.ts).
 
 import { For, lazy, onCleanup, onMount, Show } from 'solid-js';
 import { OpenFolder, openFolderDialog } from './components/OpenFolder';

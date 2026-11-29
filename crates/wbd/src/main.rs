@@ -44,7 +44,7 @@ struct Ctx {
     /// Where wbd keeps its own files.
     data: PathBuf,
     codespaces: Arc<Codespaces>,
-    places: places::Places,
+    places: Arc<places::Places>,
     terminals: Terminals,
     conversations: Conversations,
     dova: dova::Dova,
@@ -109,12 +109,13 @@ async fn main() -> ExitCode {
         None => (Vec::new(), None),
     };
     let codespaces = Arc::new(Codespaces::new(&data));
+    let places = Arc::new(places::Places::new(&data));
     let ctx = Arc::new(Ctx {
         out: out.clone(),
         codespaces: codespaces.clone(),
-        places: places::Places::new(&data),
+        places: places.clone(),
         terminals: Terminals::new(out.clone()),
-        conversations: Conversations::new(&data, out.clone(), env, codespaces),
+        conversations: Conversations::new(&data, out.clone(), env, codespaces, places),
         data,
         dova: dova::Dova::default(),
         pulls: pulls::Pulls::default(),
@@ -147,21 +148,8 @@ async fn main() -> ExitCode {
         }
     });
 
-    // The checkouts of pull requests that ended are removed: a while after starting, then
-    // each hour.
-    let sweeping = ctx.clone();
-    tokio::spawn(async move {
-        let mut wait = std::time::Duration::from_secs(30);
-        loop {
-            tokio::time::sleep(wait).await;
-            let own = sweeping.places.own();
-            sweeping
-                .reviews
-                .sweep(&sweeping.dova, &own, &sweeping.data)
-                .await;
-            wait = std::time::Duration::from_secs(3600);
-        }
-    });
+    // Nothing is asked of dova unless the page asks: the checkouts of pull requests that ended
+    // are removed when you complete or abandon one from here (`pulls.sweep`).
 
     let _ = out.send(protocol::event(&Event::Ready {
         version: VERSION.into(),
@@ -387,8 +375,8 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
         Call::GitStatus { dir } => Answer::Git {
             status: git::status(Path::new(&dir)).await,
         },
-        Call::GitOriginal { path } => Answer::Original {
-            text: git::original(Path::new(&path)).await,
+        Call::GitOriginal { path, at } => Answer::Original {
+            text: git::original(Path::new(&path), at.as_deref()).await,
         },
 
         Call::TerminalOpen { cwd, cols, rows } => {
@@ -411,10 +399,11 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             model,
             effort,
             brief,
+            pictures,
         } => {
             let started = ctx
                 .conversations
-                .start(agent, &cwd, &text, model, effort, brief);
+                .start(agent, &cwd, &text, &pictures, model, effort, brief);
             Answer::Conversation(started.await?)
         }
         Call::ConversationSet { id, model, effort } => {
@@ -422,9 +411,10 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
         }
         Call::AgentOffer { agent } => Answer::Offer(agent::offer(agent).await?),
         Call::ConversationOpen { id } => Answer::Conversation(ctx.conversations.open(&id)?),
-        Call::ConversationSend { id, text } => done(ctx.conversations.send(&id, &text).await)?,
+        Call::ConversationSend { id, text, pictures } => {
+            done(ctx.conversations.send(&id, &text, &pictures).await)?
+        }
         Call::ConversationStop { id } => done(ctx.conversations.stop(&id).await)?,
-        Call::PullStatus { dir } => Answer::Pull(pulls::status(&ctx.dova, &dir).await?),
         Call::PullOpen { dir, pr } => {
             let (subscription, review) = ctx.live.open(&ctx.dova, &ctx.reviews, &dir, pr).await?;
             Answer::Review {
@@ -589,6 +579,10 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             ctx.places.set(&repos, &own, &organizations)?;
             Answer::Settings(settings(ctx).await)
         }
+        Call::SettingsClaude { asks } => {
+            ctx.places.set_claude_asks(asks)?;
+            Answer::Settings(settings(ctx).await)
+        }
         Call::PullReply {
             dir,
             pr,
@@ -608,14 +602,6 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
             let pr = ctx.reviews.handle(&ctx.dova, &dir, pr).await;
             done(pulls::resolve(&ctx.dova, &dir, &pr, thread, &status).await)?
         }
-        Call::PullBefore { dir } => Answer::Before(pulls::before(&ctx.dova, &dir).await?),
-        Call::PullCreate {
-            dir,
-            title,
-            body,
-            draft,
-        } => Answer::Created(pulls::create(&ctx.dova, &dir, &title, &body, draft).await?),
-        Call::PullLink { dir, ids } => done(pulls::link(&ctx.dova, &dir, &ids).await)?,
         Call::PullsTeams => Answer::Teams {
             teams: ctx
                 .pulls
@@ -734,6 +720,7 @@ async fn settings(ctx: &Ctx) -> protocol::Settings {
         kept,
         organizations: pulls::organizations(written.as_deref(), &clones),
         organizations_written: written.is_some(),
+        claude_asks: ctx.places.claude_asks(),
     }
 }
 

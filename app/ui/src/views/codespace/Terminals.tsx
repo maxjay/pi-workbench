@@ -5,10 +5,11 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as Xterm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show } from 'solid-js';
 import { createAction } from '../../components/action';
 import type { Terminal } from '../../protocol/Terminal';
 import { closeTerminal, draw, openTerminal, printed, resize, terminalsIn, type } from '../../state/terminals';
+import { text } from '../../state/text';
 import { light } from '../../state/theme';
 
 /** A token from theme.css, as the colour it stands for. xterm takes real values, not names. */
@@ -48,7 +49,8 @@ const colours = () => ({
   brightWhite: colour('--ink'),
 });
 
-export function Terminals(props: { dir: string }) {
+/** `divider`, on top while they are shown, makes them taller or shorter. */
+export function Terminals(props: { dir: string; divider?: JSX.Element }) {
   const list = () => terminalsIn(props.dir);
   const [picked, setPicked] = createSignal<string>();
   const [hidden, setHidden] = createSignal(false);
@@ -62,6 +64,7 @@ export function Terminals(props: { dir: string }) {
 
   return (
     <section class="terminals" aria-label="Terminals">
+      <Show when={!hidden() && list().length > 0}>{props.divider}</Show>
       <div class="bar strip terminals-bar">
         <For each={list()}>
           {(t) => (
@@ -113,7 +116,7 @@ function View(props: { terminal: Terminal; shown: boolean }) {
   const id = props.terminal.id;
   const term = new Xterm({
     fontFamily: token('--mono'),
-    fontSize: 13,
+    fontSize: Math.round(13 * text()),
     lineHeight: 1.3,
     cursorBlink: true,
     scrollback: 5000,
@@ -125,6 +128,17 @@ function View(props: { terminal: Terminal; shown: boolean }) {
       light,
       () => {
         term.options.theme = colours();
+      },
+      { defer: true },
+    ),
+  );
+  // Text got bigger or smaller: the terminal's too, and it fits its box again.
+  createEffect(
+    on(
+      text,
+      (size) => {
+        term.options.fontSize = Math.round(13 * size);
+        refit();
       },
       { defer: true },
     ),

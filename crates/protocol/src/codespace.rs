@@ -71,6 +71,9 @@ pub struct Settings {
     pub organizations: Vec<String>,
     /// True when you wrote them. False when they are the ones your clones are from.
     pub organizations_written: bool,
+    /// Whether Claude Code asks you before it edits a file or runs a command. When not, it
+    /// does anything without asking, as Pi does.
+    pub claude_asks: bool,
 }
 
 /// A folder to pick when opening one.
@@ -117,7 +120,26 @@ pub enum FileContent {
 #[serde(rename_all = "camelCase")]
 pub struct GitStatus {
     pub summary: GitSummary,
-    /// The changed files, relative to the folder asked about.
+    /// What is staged for the next commit, relative to the folder asked about.
+    pub staged: Vec<GitFile>,
+    /// What changed and is not staged, new files too, relative to the folder asked about.
+    pub files: Vec<GitFile>,
+    /// What this branch's commits changed since it left the branch it came from. None on that
+    /// branch itself, with no commits of its own, or where no such branch is found.
+    pub base: Option<GitBase>,
+}
+
+/// What a branch's own commits changed, since the branch it came from.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct GitBase {
+    /// The branch it came from, as git names it: `origin/main`.
+    pub name: String,
+    /// The commit it left that branch at: what its changes are against.
+    pub fork: String,
+    /// How many commits it has of its own.
+    pub commits: u32,
     pub files: Vec<GitFile>,
 }
 

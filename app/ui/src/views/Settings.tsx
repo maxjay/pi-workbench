@@ -1,5 +1,5 @@
-// Settings: the agents wbd found and which one a new conversation starts
-// with, the two folders the workbench works in, and the other programs it
+// Settings: the agents wbd found, which one a new conversation starts
+// with and whether Claude Code asks before it acts, the two folders the workbench works in, and the other programs it
 // works with.
 
 import { createResource, For, Show } from 'solid-js';
@@ -54,6 +54,7 @@ export function SettingsPage() {
               </div>
             )}
           </For>
+          <ClaudeAsks />
         </div>
       </section>
 
@@ -201,6 +202,43 @@ function Folders() {
         </Show>
       </section>
     </>
+  );
+}
+
+/** Whether Claude Code asks before it edits a file or runs a command, or does anything as Pi does. */
+function ClaudeAsks() {
+  const [settings, { mutate }] = createResource(
+    () => active() === 'settings',
+    async () => (await ask({ method: 'settings.get' }, 'settings')) as Settings,
+  );
+  const saving = createAction(async (asks: boolean) => {
+    mutate((await ask({ method: 'settings.claude', params: { asks } }, 'settings')) as Settings);
+  });
+  const asks = () => settings.latest?.claudeAsks ?? false;
+  return (
+    <div class="row setting-row">
+      <span class="table-name">Ask first</span>
+      <span class="dim">
+        <Show
+          when={saving.error()}
+          fallback="Claude Code asks you before it edits a file or runs a command. Off, it just does it."
+        >
+          {(error) => <span class="note-failed">{error()}</span>}
+        </Show>
+      </span>
+      <button
+        type="button"
+        role="switch"
+        class="switch"
+        aria-checked={asks()}
+        aria-label="Claude Code asks you before it edits a file or runs a command"
+        disabled={!settings.latest}
+        onClick={() => void saving.run(!asks())}
+      >
+        <span class="switch-knob" />
+        {asks() ? 'On' : 'Off'}
+      </button>
+    </div>
   );
 }
 

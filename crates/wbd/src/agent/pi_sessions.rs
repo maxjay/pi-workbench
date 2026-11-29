@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Split};
 use std::path::{Path, PathBuf};
 
-use protocol::{Agent, Conversation, ConversationView, Entry, Tone, Tool, ToolStatus};
+use protocol::{Agent, Conversation, ConversationView, Entry, Picture, Tone, Tool, ToolStatus};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -294,6 +294,20 @@ fn you(line: &Line) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// The pictures put with what you wrote, as Pi keeps them in a message.
+fn pictures(message: &Value) -> Vec<Picture> {
+    let parts = message["content"].as_array().into_iter().flatten();
+    parts
+        .filter(|part| part["type"] == "image")
+        .filter_map(|part| {
+            Some(Picture {
+                mime: part["mimeType"].as_str()?.to_string(),
+                data: part["data"].as_str()?.to_string(),
+            })
+        })
+        .collect()
+}
+
 /// The lines that lead to the last one, each through the one it follows.
 /// A session is a tree once you go back in it and write something else.
 /// Pi carries on from the last line, so its branch is the conversation.
@@ -360,7 +374,10 @@ fn said(line: &Line, results: &HashMap<&str, &Value>, entries: &mut Vec<Entry>) 
         text.map(str::to_string)
     };
     match message["role"].as_str() {
-        Some("user") => entries.extend(you(line).map(|text| Entry::You { text })),
+        Some("user") => entries.extend(you(line).map(|text| Entry::You {
+            text,
+            pictures: pictures(message),
+        })),
         Some("assistant") => {
             entries.extend(text(message, "content").map(|text| Entry::Text { text }));
             for part in message["content"].as_array().into_iter().flatten() {
@@ -392,6 +409,7 @@ fn said(line: &Line, results: &HashMap<&str, &Value>, entries: &mut Vec<Entry>) 
             };
             entries.push(Entry::You {
                 text: format!("{mark}{command}"),
+                pictures: Vec::new(),
             });
             entries.push(Entry::Tool(Tool {
                 id: line.id.clone().unwrap_or_default(),
@@ -503,7 +521,7 @@ mod tests {
     /// What was said, one word for each kind of entry and then its text.
     fn told(view: &ConversationView) -> Vec<String> {
         let each = |entry: &Entry| match entry {
-            Entry::You { text } => format!("you: {text}"),
+            Entry::You { text, .. } => format!("you: {text}"),
             Entry::Text { text } => format!("text: {text}"),
             Entry::Thinking { text } => format!("thinking: {text}"),
             Entry::Tool(tool) => format!("tool: {} {}", tool.name, tool.title),
@@ -593,7 +611,8 @@ mod tests {
         assert_eq!(
             view.entries[0],
             Entry::You {
-                text: "Fix the login\nand run the tests".into()
+                text: "Fix the login\nand run the tests".into(),
+                pictures: Vec::new(),
             }
         );
         assert_eq!(

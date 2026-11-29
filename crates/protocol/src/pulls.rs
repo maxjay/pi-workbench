@@ -127,18 +127,6 @@ pub struct WorkItemRef {
     pub state: Option<String>,
 }
 
-/// A branch and its pull request, as the codespace shows them: what dova's
-/// `status` says. `pr` is None for a branch that has none yet.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(test, derive(TS), ts(export))]
-#[serde(rename_all = "camelCase")]
-pub struct PullView {
-    /// The branch the folder has checked out. None on a detached HEAD.
-    pub branch: Option<String>,
-    pub pr: Option<PullRequest>,
-    pub work_items: Vec<WorkItemRef>,
-}
-
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(TS), ts(export))]
 #[serde(rename_all = "camelCase")]
@@ -147,21 +135,4 @@ pub struct Comment {
     pub author: Option<String>,
     pub published_at: Option<String>,
     pub text: String,
-}
-
-/// What a pull request from a branch would hold: the commits it is ahead
-/// of its base by, the newest first.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(test, derive(TS), ts(export))]
-pub struct PullBefore {
-    /// The branch it would go into, such as `origin/main`.
-    pub base: String,
-    pub commits: Vec<Commit>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(test, derive(TS), ts(export))]
-pub struct Commit {
-    pub sha: String,
-    pub subject: String,
 }

@@ -90,7 +90,12 @@ pub enum Call {
     GitStatus { dir: String },
     /// A file as the last commit has it.
     #[serde(rename = "git.original")]
-    GitOriginal { path: String },
+    GitOriginal {
+        path: String,
+        /// The commit to take it from. The last one, if not given.
+        #[serde(default)]
+        at: Option<String>,
+    },
 
     /// Starts your shell in `cwd`.
     #[serde(rename = "terminal.open")]
@@ -121,6 +126,9 @@ pub enum Call {
         /// What the agent is told before anything you write, and again each
         /// time it starts. A pull request's session gives the pull request here.
         brief: Option<String>,
+        /// Pictures put with `text`.
+        #[serde(default)]
+        pictures: Vec<Picture>,
     },
     /// Picks a conversation's model and effort. None leaves the agent's own.
     #[serde(rename = "conversation.set")]
@@ -137,7 +145,13 @@ pub enum Call {
     ConversationOpen { id: String },
     /// Says something in a conversation. Starts the agent again if it isn't running.
     #[serde(rename = "conversation.send")]
-    ConversationSend { id: String, text: String },
+    ConversationSend {
+        id: String,
+        text: String,
+        /// Pictures put with `text`.
+        #[serde(default)]
+        pictures: Vec<Picture>,
+    },
     /// Stops what the agent is doing now.
     #[serde(rename = "conversation.stop")]
     ConversationStop { id: String },
@@ -173,9 +187,6 @@ pub enum Call {
     /// their name. A few of each: an organization can have thousands.
     #[serde(rename = "pulls.find")]
     PullsFind { text: String },
-    /// A folder's branch and its pull request.
-    #[serde(rename = "pull.status")]
-    PullStatus { dir: String },
     /// A pull request to review: its votes, its threads, and which files it
     /// changes. What changed in a file comes with it only once `pull.files`
     /// asked for that file, so opening costs the same however large it is.
@@ -321,6 +332,10 @@ pub enum Call {
         #[serde(default)]
         organizations: String,
     },
+    /// Whether Claude Code asks you before it edits a file or runs a command. It is started
+    /// so from then on: one running now goes on as it was.
+    #[serde(rename = "settings.claude")]
+    SettingsClaude { asks: bool },
     /// Makes the agent's folder for a pull request, if it is not there: a separate
     /// checkout of its branch, made from the repo's clone. With no clone here, `clone`
     /// clones the repo into your repos folder first; without it the folder holds nothing
@@ -350,20 +365,6 @@ pub enum Call {
         thread: u64,
         status: String,
     },
-    /// What a pull request from a folder's branch would hold.
-    #[serde(rename = "pull.before")]
-    PullBefore { dir: String },
-    /// Opens a pull request from a folder's branch, with the work items linked to it.
-    #[serde(rename = "pull.create")]
-    PullCreate {
-        dir: String,
-        title: String,
-        body: String,
-        draft: bool,
-    },
-    /// Links work items to a folder's branch, so its pull request carries them.
-    #[serde(rename = "pull.link")]
-    PullLink { dir: String, ids: Vec<u64> },
     /// What wbd wrote to its log file after byte `after`, the `end` an earlier answer gave,
     /// and what runs now. 0 asks for the end of the file.
     #[serde(rename = "log.read")]
@@ -449,9 +450,6 @@ pub enum Answer {
         repos: Vec<RepoName>,
         projects: Vec<String>,
     },
-    Pull(PullView),
-    Before(PullBefore),
-    Created(PullRequest),
     /// An opened pull request. It is kept up to date until `pull.close`: each change comes
     /// as a `review` event with the same subscription.
     Review {

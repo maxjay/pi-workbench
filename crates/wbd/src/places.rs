@@ -1,6 +1,6 @@
 //! Where things are: the folder your clones are in, the folder the
 //! workbench keeps its own things in, and the Azure DevOps organizations it
-//! asks. All can be changed. The clones are found by looking in the first
+//! asks; and whether Claude Code asks before it acts. All can be changed. The clones are found by looking in the first
 //! folder, never listed by hand. Nothing in a clone is changed by looking.
 
 use std::path::{Path, PathBuf};
@@ -31,6 +31,9 @@ struct Written {
     /// The Azure DevOps organizations to ask, by name. With none, the ones your clones are from.
     #[serde(default)]
     organizations: Vec<String>,
+    /// Whether Claude Code asks before it edits a file or runs a command.
+    #[serde(default)]
+    claude_asks: bool,
 }
 
 impl Default for Written {
@@ -39,6 +42,7 @@ impl Default for Written {
             repos: "~/Developer".into(),
             own: "~/.workbench".into(),
             organizations: Vec::new(),
+            claude_asks: false,
         }
     }
 }
@@ -85,6 +89,31 @@ impl Places {
         (!written.organizations.is_empty()).then(|| written.organizations.clone())
     }
 
+    /// Whether Claude Code asks before it edits a file or runs a command.
+    pub fn claude_asks(&self) -> bool {
+        self.written.lock().expect("not poisoned").claude_asks
+    }
+
+    /// Has Claude Code ask before it acts, or not.
+    pub fn set_claude_asks(&self, asks: bool) -> Result<(), Error> {
+        let next = Written {
+            claude_asks: asks,
+            ..self.written.lock().expect("not poisoned").clone()
+        };
+        self.keep(next)
+    }
+
+    /// Writes what is kept, and keeps it.
+    fn keep(&self, next: Written) -> Result<(), Error> {
+        let text = serde_json::to_string_pretty(&next).expect("settings serialize");
+        if let Some(dir) = self.file.parent() {
+            std::fs::create_dir_all(dir).map_err(|err| Error::io(dir, err))?;
+        }
+        files::write_whole(&self.file, &text, None).map_err(|err| Error::io(&self.file, err))?;
+        *self.written.lock().expect("not poisoned") = next;
+        Ok(())
+    }
+
     /// Changes the two folders and the organizations. A folder left empty goes back to the
     /// usual one. The organizations are names, or addresses that end in one, with commas or
     /// spaces between them.
@@ -106,13 +135,9 @@ impl Places {
             repos: or(repos, usual.repos),
             own: or(own, usual.own),
             organizations: names,
+            claude_asks: self.claude_asks(),
         };
-        let text = serde_json::to_string_pretty(&next).expect("settings serialize");
-        if let Some(dir) = self.file.parent() {
-            std::fs::create_dir_all(dir).map_err(|err| Error::io(dir, err))?;
-        }
-        files::write_whole(&self.file, &text, None).map_err(|err| Error::io(&self.file, err))?;
-        *self.written.lock().expect("not poisoned") = next;
+        self.keep(next)?;
         *self.found.lock().expect("not poisoned") = None;
         Ok(())
     }

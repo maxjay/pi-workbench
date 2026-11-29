@@ -50,6 +50,19 @@ pub struct Offer {
     pub model: Option<String>,
     /// The effort it uses when you pick none.
     pub effort: Option<String>,
+    /// What can be written after `/`: its commands, prompts and skills. Written so, it runs.
+    pub commands: Vec<AgentCommand>,
+}
+
+/// Something an agent does when what you write starts with `/` and its name.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
+pub struct AgentCommand {
+    /// Its name, without the `/`.
+    pub name: String,
+    pub description: Option<String>,
+    /// What goes after it, as the agent says: `[issue description]`.
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -78,15 +91,35 @@ pub struct Ask {
 }
 
 /// One thing said or done in a conversation.
+/// A picture put with what you write: what kind it is (`image/png`) and its bytes, in base64.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(test, derive(TS), ts(export))]
+pub struct Picture {
+    pub mime: String,
+    pub data: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(TS), ts(export))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Entry {
-    You { text: String },
-    Text { text: String },
-    Thinking { text: String },
+    /// What you wrote, and the pictures you put with it.
+    You {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pictures: Vec<Picture>,
+    },
+    Text {
+        text: String,
+    },
+    Thinking {
+        text: String,
+    },
     Tool(Tool),
-    Notice { tone: Tone, text: String },
+    Notice {
+        tone: Tone,
+        text: String,
+    },
 }
 
 /// Something the agent did: read a file, ran a command, edited a file.
