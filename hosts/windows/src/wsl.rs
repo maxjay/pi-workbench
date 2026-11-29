@@ -2,7 +2,7 @@
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsString, c_void},
-    io::Write,
+    io::{Read, Write},
     os::windows::{ffi::OsStringExt, process::CommandExt},
     path::PathBuf,
     process::{Command, Stdio},
@@ -158,11 +158,17 @@ fn sidecar() -> Result<Option<Vec<u8>>, String> {
         .parent()
         .ok_or("Workbench has no parent directory")?
         .join("wbd");
-    match std::fs::read(path) {
-        Ok(bytes) => verified(bytes).map(Some),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(format!("couldn't read adjacent wbd: {err}")),
-    }
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("couldn't open adjacent wbd: {err}")),
+    };
+    // An untrusted adjacent file must not make the host read unbounded data.
+    let mut bytes = Vec::with_capacity(WBD_LEN);
+    file.take(WBD_LEN as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("couldn't read adjacent wbd: {err}"))?;
+    verified(bytes).map(Some)
 }
 
 fn expected_hex() -> String {
