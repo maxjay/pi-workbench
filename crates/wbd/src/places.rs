@@ -32,8 +32,12 @@ struct Written {
     #[serde(default)]
     organizations: Vec<String>,
     /// Whether Claude Code asks before it edits a file or runs a command.
-    #[serde(default)]
+    #[serde(default = "yes")]
     claude_asks: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Written {
@@ -42,7 +46,7 @@ impl Default for Written {
             repos: "~/Developer".into(),
             own: "~/.workbench".into(),
             organizations: Vec::new(),
-            claude_asks: false,
+            claude_asks: true,
         }
     }
 }
@@ -229,6 +233,24 @@ fn origin(config: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_asks_before_acting_by_default_and_keeps_an_explicit_choice() {
+        let data = tempfile::tempdir().unwrap();
+        let places = Places::new(data.path());
+        assert!(places.claude_asks());
+
+        // Settings written before this field existed also receive the safe default.
+        std::fs::write(
+            data.path().join("settings.json"),
+            r#"{"repos":"~/Developer","own":"~/.workbench"}"#,
+        )
+        .unwrap();
+        assert!(Places::new(data.path()).claude_asks());
+
+        places.set_claude_asks(false).unwrap();
+        assert!(!Places::new(data.path()).claude_asks());
+    }
 
     #[test]
     fn reads_where_a_clone_is_from() {
