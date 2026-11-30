@@ -6,7 +6,7 @@ A window on Claude Code or Pi, on Windows, with the agent, your code and your te
 - **Codespaces**: a folder in WSL with its files, an editor, terminals, and the agent beside them.
 - **Pull requests and tickets**: yours on Home, and each one in a tab of its own, through [dova](https://dova.maxjay.dev) 0.7.0 or newer.
 
-**Status:** version 2, written from nothing. The native Windows app runs directly from `workbench.exe`; it verifies an adjacent release `wbd` for WSL or fetches that exact versioned release asset over HTTPS. It includes the scratchpad, codespaces with their files, editor and terminals, your pull requests on Home, and creating a pull request from a branch. The design of those is the canvas [Workbench: pull requests first](https://claude.ai/artifact/MZ8HA4JYAe6RkNRzP4NKni).
+**Status:** version 2, written from nothing. The Windows app runs directly from `workbench.exe` and carries `wbd` for WSL. It includes the scratchpad, codespaces with their files, editor and terminals, your pull requests on Home, and creating a pull request from a branch. The design of those is the canvas [Workbench: pull requests first](https://claude.ai/artifact/MZ8HA4JYAe6RkNRzP4NKni).
 
 After the plan, the pull request's tab and the ticket's tab were written again from the canvas [Pull request review](https://claude.ai/artifact/UiMMnaYNVHsSe3XExdGkFP):
 
@@ -50,9 +50,9 @@ In WSL: `cargo test -p protocol -p wbd`.
 
 ## Release
 
-To build the Windows release, set `WBD_BUNDLE` to the Windows path of the static x86-64 Linux `wbd` and run `.\scripts\build-windows.ps1` from the repository root. The build records only that file's SHA-256 and length in `workbench.exe`, and writes the unchanged sidecar beside it at `target/x86_64-pc-windows-msvc/release/wbd`.
+To build the standalone Windows executable, set `WBD_BUNDLE` to the Windows path of the static x86-64 Linux `wbd` and run `.\scripts\build-windows.ps1` from the repository root. The resulting file is `target/x86_64-pc-windows-msvc/release/workbench.exe`.
 
-Set the version in `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes both `workbench.exe` and `wbd` as release assets and makes the host available on [workbench.maxjay.dev](https://workbench.maxjay.dev).
+Set the version in `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe` as the Windows release asset and makes it available on [workbench.maxjay.dev](https://workbench.maxjay.dev).
 
 ## Licence
 

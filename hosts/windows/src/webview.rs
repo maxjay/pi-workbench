@@ -71,16 +71,9 @@ pub fn create(
                 G: 15,
                 B: 13,
             })?;
-        // The page is an application surface, not a general-purpose browser.
-        // In particular, never let a dropped file become a navigation or expose
-        // its path/content to page script.
-        ctrl.cast::<ICoreWebView2Controller4>()?
-            .SetAllowExternalDrop(false)?;
         let settings = view.Settings()?;
         settings.SetAreHostObjectsAllowed(false)?;
-        settings.SetAreDefaultContextMenusEnabled(false)?;
         settings.SetAreDevToolsEnabled(cfg!(debug_assertions))?;
-        settings.SetIsBuiltInErrorPageEnabled(false)?;
         settings.SetIsStatusBarEnabled(false)?;
         let mut token = 0;
         crate::assets::serve(&view, env)?;
