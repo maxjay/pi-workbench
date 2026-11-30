@@ -18,15 +18,6 @@ fn main() {
     assets.push_str("_ => return None,\n}) }");
     fs::write(out.join("assets.rs"), assets).unwrap();
 
-    println!("cargo:rerun-if-env-changed=WBD_BUNDLE");
-    let daemon = out.join("wbd");
-    if let Some(path) = env::var_os("WBD_BUNDLE").map(PathBuf::from) {
-        println!("cargo:rerun-if-changed={}", path.display());
-        // Carried as it is: a binary unpacked at startup is what a packed dropper looks like.
-        fs::copy(path, daemon).expect("WBD_BUNDLE should name the Linux wbd");
-    } else {
-        fs::write(daemon, []).unwrap();
-    }
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=workbench.rc");
     let version = env!("CARGO_PKG_VERSION");

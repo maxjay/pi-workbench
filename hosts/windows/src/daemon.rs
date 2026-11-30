@@ -1,6 +1,10 @@
-//! The worker owns the WSL child and its stdin. Only the UI thread touches WebView2.
+//! The worker owns `wbd start --hold` in WSL. Only the UI thread touches WebView2.
+//!
+//! wbd is a daemon of its own: `wbd start` starts it unless it runs, and prints where it listens.
+//! The page then connects to it directly. `--hold` keeps that `wsl.exe` open while the window
+//! is, which keeps WSL running.
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader},
     process::{Child, ChildStdin, Stdio},
     sync::mpsc::{self, Sender},
     thread::{self, JoinHandle},
@@ -11,7 +15,6 @@ use crate::launch;
 
 pub enum Command {
     Start(u64),
-    Send(String),
     Stop,
 }
 
@@ -30,34 +33,26 @@ impl Worker {
         let (tx, rx) = mpsc::channel();
         let thread = thread::spawn(move || {
             let mut running = None;
-            let mut generation = 0;
             for command in rx {
-                let result = match command {
+                match command {
                     Command::Start(id) => {
-                        generation = id;
                         drop(running.take());
                         let deliver = notify.clone();
-                        Running::start(move |message| {
+                        let started = Running::start(move |message| {
                             deliver(Event {
                                 generation: id,
                                 message,
                             })
-                        })
-                        .map(|child| running = Some(child))
+                        });
+                        match started {
+                            Ok(child) => running = Some(child),
+                            Err(reason) => notify(Event {
+                                generation: id,
+                                message: format!("exit:{reason}"),
+                            }),
+                        }
                     }
-                    Command::Send(line) => match running.as_mut() {
-                        Some(child) => writeln!(child.stdin.as_mut().unwrap(), "{line}")
-                            .map_err(|e| format!("couldn't reach wbd: {e}")),
-                        None => continue, // A failed start already reported the reason.
-                    },
                     Command::Stop => break,
-                };
-                if let Err(reason) = result {
-                    notify(Event {
-                        generation,
-                        message: format!("exit:{reason}"),
-                    });
-                    drop(running.take());
                 }
             }
         });
@@ -83,8 +78,10 @@ struct Running {
 }
 
 impl Running {
+    /// Runs `wbd start --hold`. Tells the page `address:` and what it printed, or `exit:` and
+    /// why it could not.
     fn start(notify: impl Fn(String) + Send + 'static) -> Result<Self, String> {
-        let mut child = launch::command()?
+        let mut child = launch::command()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -102,12 +99,16 @@ impl Running {
             last
         });
         thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                notify(format!("line:{line}"));
+            let mut lines = BufReader::new(stdout).lines();
+            if let Some(Ok(address)) = lines.next() {
+                notify(format!("address:{address}"));
+                // Held open until the window lets go; nothing more is said.
+                for _ in lines {}
+                return;
             }
             let message = match errors.join().ok().flatten() {
-                Some(last) => format!("exit:wbd stopped: {last}"),
-                None => "exit:wbd stopped".into(),
+                Some(last) => format!("exit:{last}"),
+                None => "exit:wbd did not start. Is it installed in WSL?".into(),
             };
             notify(message);
         });
@@ -117,7 +118,8 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.stdin.take(); // EOF lets wbd clean up its agent sessions and PTYs.
+        // EOF ends the hold. wbd itself goes on.
+        self.stdin.take();
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
             match self.child.try_wait() {

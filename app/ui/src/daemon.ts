@@ -1,9 +1,10 @@
 // The one connection to wbd. Everything the page knows comes through here:
 // `ask` sends a call and resolves with its answer, `onEvent` hears what wbd
-// says on its own. JSON-RPC 2.0, one object per line.
+// says on its own. JSON-RPC 2.0, one object per WebSocket message.
 //
-// In the app the lines travel over WebView2. In a plain browser (`npm run dev`)
-// they travel over the dev server's WebSocket. Nothing else needs to know which.
+// wbd is a daemon in WSL, and the page talks to it directly. In the app, the
+// window starts it (`wbd start`) and says where it listens. In a plain browser
+// (`npm run dev`), the dev server does that and passes the messages through.
 
 import { createSignal } from 'solid-js';
 import { desktop } from './host';
@@ -68,12 +69,18 @@ export function onEvent(listener: (event: Event) => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Starts wbd and the connection to it. Call it again to start over. */
+/** Counts the times the page connected: something that missed what wbd said while away asks again. */
+const [connection, setConnection] = createSignal(0);
+
+export { connection };
+
+/** Starts wbd, unless it runs, and connects to it. Call it again to start over. */
 export async function connect() {
   setStatus('connecting');
   setStopReason();
   try {
-    send = desktop ? overDesktop(desktop) : await overSocket();
+    const url = desktop ? await addressFromApp(desktop) : `ws://${location.host}/wbd`;
+    send = await reach(url);
     for (const line of unsent.splice(0)) send(line);
   } catch (err) {
     down(err instanceof Error ? err.message : String(err));
@@ -83,7 +90,10 @@ export async function connect() {
 function receive(text: string) {
   const line = JSON.parse(text) as Line;
   if (line.method === 'event' && line.params) {
-    if (line.params.event === 'ready') setStatus('ready');
+    if (line.params.event === 'ready') {
+      setStatus('ready');
+      setConnection((n) => n + 1);
+    }
     for (const listener of listeners) listener(line.params);
     return;
   }
@@ -104,27 +114,67 @@ function down(reason: string) {
   unsent.length = 0;
 }
 
-/** The app's events are listened for once, however often wbd is started. */
+/**
+ * Opens the WebSocket, trying again for a few seconds: WSL makes a port that was just opened
+ * reachable from Windows a moment after it opens.
+ */
+async function reach(url: string) {
+  const until = Date.now() + 5000;
+  for (;;) {
+    try {
+      return await open(url);
+    } catch (err) {
+      if (Date.now() > until) throw err;
+      await new Promise((wait) => setTimeout(wait, 250));
+    }
+  }
+}
+
+/** Opens the WebSocket. Resolves with how to send, once it is open. */
+function open(url: string) {
+  return new Promise<(line: string) => void>((resolve, reject) => {
+    const socket = new WebSocket(url);
+    let opened = false;
+    socket.onopen = () => {
+      opened = true;
+      resolve((line) => socket.send(line));
+    };
+    socket.onmessage = (e) => receive(String(e.data));
+    socket.onclose = (e) => {
+      if (!opened) return reject(new Error(e.reason || "couldn't reach wbd"));
+      // A page that was working connects again at once: wbd may only have been replaced.
+      const was = status() === 'ready';
+      down(e.reason || 'wbd stopped');
+      if (was) setTimeout(() => void connect(), 500);
+    };
+  });
+}
+
+/** Where wbd listens, as `wbd start` printed it. */
+interface Address {
+  port: number;
+  token: string;
+}
+
+/** The app's answer to `start`, while the page waits for it. */
+let starting: { resolve: (address: Address) => void; reject: (err: Error) => void } | undefined;
+/** The app's messages are listened for once, however often wbd is started. */
 let hearing = false;
 
-function overDesktop(host: NonNullable<typeof desktop>) {
+/** Asks the window to start wbd, unless it runs. Resolves with where to connect. */
+async function addressFromApp(host: NonNullable<typeof desktop>) {
   if (!hearing) {
     host.addEventListener('message', ({ data }) => {
-      if (data.startsWith('line:')) receive(data.slice(5));
-      else if (data.startsWith('exit:')) down(data.slice(5));
+      const waiting = starting;
+      starting = undefined;
+      if (data.startsWith('address:')) waiting?.resolve(JSON.parse(data.slice(8)) as Address);
+      else if (data.startsWith('exit:')) waiting?.reject(new Error(data.slice(5)));
     });
     hearing = true;
   }
-  host.postMessage('start');
-  return (line: string) => host.postMessage(`send:${line}`);
-}
-
-function overSocket() {
-  return new Promise<(line: string) => void>((resolve, reject) => {
-    const socket = new WebSocket(`ws://${location.host}/wbd`);
-    socket.onopen = () => resolve((line) => socket.send(line));
-    socket.onmessage = (e) => receive(String(e.data));
-    socket.onerror = () => reject(new Error("couldn't reach the dev server"));
-    socket.onclose = (e) => down(e.reason || 'wbd stopped');
+  const address = await new Promise<Address>((resolve, reject) => {
+    starting = { resolve, reject };
+    host.postMessage('start');
   });
+  return `ws://127.0.0.1:${address.port}/?token=${encodeURIComponent(address.token)}`;
 }

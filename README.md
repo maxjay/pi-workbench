@@ -6,7 +6,7 @@ A window on Claude Code or Pi, on Windows, with the agent, your code and your te
 - **Codespaces**: a folder in WSL with its files, an editor, terminals, and the agent beside them.
 - **Pull requests and tickets**: yours on Home, and each one in a tab of its own, through [dova](https://dova.maxjay.dev) 0.7.0 or newer.
 
-**Status:** version 2, written from nothing. The Windows app runs directly from `workbench.exe` and carries `wbd` for WSL. It includes the scratchpad, codespaces with their files, editor and terminals, your pull requests on Home, and creating a pull request from a branch. The design of those is the canvas [Workbench: pull requests first](https://claude.ai/artifact/MZ8HA4JYAe6RkNRzP4NKni).
+**Status:** version 2, written from nothing. The Windows app runs directly from `workbench.exe`, and `wbd` is installed in WSL on its own. It includes the scratchpad, codespaces with their files, editor and terminals, your pull requests on Home, and creating a pull request from a branch. The design of those is the canvas [Workbench: pull requests first](https://claude.ai/artifact/MZ8HA4JYAe6RkNRzP4NKni).
 
 After the plan, the pull request's tab and the ticket's tab were written again from the canvas [Pull request review](https://claude.ai/artifact/UiMMnaYNVHsSe3XExdGkFP):
 
@@ -19,20 +19,19 @@ After the plan, the pull request's tab and the ticket's tab were written again f
 ```
  Windows                                   WSL
 ┌─────────────────────────────┐          ┌────────────────────────────┐
-│ app/ui       the page       │          │ crates/wbd                 │
-│  Solid + TypeScript         │          │  Rust, one process: it     │
-│            │ ▲              │  stdio   │  does the work the page    │
-│            ▼ │              │◄────────►│  asks for, next to the     │
-│ hosts/windows  the app      │  JSON    │  code, the agents and dova │
-│  a window, and a pipe to wbd│  lines   │                            │
+│ app/ui       the page       │WebSocket │ crates/wbd                 │
+│  Solid + TypeScript         │◄────────►│  Rust, a daemon: it does   │
+│                             │  JSON    │  the work pages ask for,   │
+│ hosts/windows  the app      │          │  next to the code, the     │
+│  a window; runs `wbd start` │─wsl.exe─►│  agents and dova           │
 └─────────────────────────────┘          └────────────────────────────┘
         crates/protocol: every message both sides can send
 ```
 
 - **The page** draws everything and keeps a copy of what `wbd` last told it.
-- **The app** embeds the built page and opens it in the system WebView2 runtime, starts `wbd` through `wsl.exe`, and carries lines both ways. It doesn't read them.
-- **wbd** runs inside WSL and does the work.
-- **The protocol** is JSON-RPC 2.0, one object per line. The Rust types in `crates/protocol` are the source, and the TypeScript types in `app/ui/src/protocol` are generated from them by `cargo test -p protocol`.
+- **The app** embeds the built page and opens it in the system WebView2 runtime. It runs `wbd start --hold` through `wsl.exe`, which starts the daemon unless it runs and prints its port and a token, and hands those to the page. It keeps that `wsl.exe` open while the window is, so WSL keeps running.
+- **wbd** is a daemon inside WSL, one per user, and does the work. What it runs, the agents and the terminals, outlives the window: close it and open it again, and they are still there. `wbd stop` ends it. A `wbd start` from a newer build replaces a daemon from an older one.
+- **The protocol** is JSON-RPC 2.0, one object per WebSocket message, on `127.0.0.1`. A page shows the token from `wbd.json` in `wbd`'s data folder, readable only by you. The Rust types in `crates/protocol` are the source, and the TypeScript types in `app/ui/src/protocol` are generated from them by `cargo test -p protocol`.
 
 ## Develop
 
@@ -50,7 +49,7 @@ In WSL: `cargo test -p protocol -p wbd`.
 
 ## Release
 
-To build the standalone Windows executable, set `WBD_BUNDLE` to the Windows path of the static x86-64 Linux `wbd` and run `.\scripts\build-windows.ps1` from the repository root. The resulting file is `target/x86_64-pc-windows-msvc/release/workbench.exe`.
+To build the standalone Windows executable, run `.\scripts\build-windows.ps1` from the repository root. The resulting file is `target/x86_64-pc-windows-msvc/release/workbench.exe`.
 
 Set the version in `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe` as the Windows release asset and makes it available on [workbench.maxjay.dev](https://workbench.maxjay.dev).
 

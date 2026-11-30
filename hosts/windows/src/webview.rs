@@ -111,10 +111,6 @@ pub fn create(
                     let id = generation.get() + 1;
                     generation.set(id);
                     let _ = commands.send(Command::Start(id));
-                } else if let Some(line) = message.strip_prefix("send:") {
-                    if !line.contains(['\r', '\n']) {
-                        let _ = commands.send(Command::Send(line.into()));
-                    }
                 } else if let Some(url) = message.strip_prefix("open:")
                     && url.starts_with("https://")
                     && !url.chars().any(char::is_control)

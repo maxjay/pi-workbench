@@ -3,20 +3,24 @@
 //! (tests/runs), since a test has no sign-in to either.
 #![cfg(unix)]
 
-use std::io::{BufRead, BufReader, Write};
+mod common;
+
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 /// Waits for what you wrote, prints the recorded run, then stays until wbd hangs up.
-const STAND_IN: &str = "#!/bin/sh\nread line\n/bin/cat \"$WB_RUN\"\n/bin/cat > /dev/null\n";
+const STAND_IN: &str = "#!/bin/sh
+read line
+/bin/cat \"$WB_RUN\"
+/bin/cat > /dev/null
+";
 
 struct Wbd {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    wbd: common::Wbd,
+    page: common::Page,
+    /// Where the agents run, and Pi keeps its sessions.
     _dir: tempfile::TempDir,
     cwd: String,
 }
@@ -30,46 +34,34 @@ impl Wbd {
         std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
         let cwd = dir.path().join("code");
         std::fs::create_dir(&cwd).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_wbd"))
-            .env("WB_PI", &agent)
-            .env("WB_CLAUDE", &agent)
-            .env("WB_DOVA", "/nowhere/dova")
-            .env("WB_DATA_DIR", dir.path().join("data"))
-            // Pi's own sessions are read from here, not from your own folder.
-            .env("PI_CODING_AGENT_DIR", dir.path().join("pi"))
-            .env(
-                "WB_RUN",
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/runs")
-                    .join(run),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("wbd starts");
+        let recorded: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/runs")
+            .join(run);
+        // Pi's own sessions are read from here, not from your own folder.
+        let pi = dir.path().join("pi");
+        let wbd = common::Wbd::start(&[
+            ("WB_PI", &agent),
+            ("WB_CLAUDE", &agent),
+            ("WB_DOVA", Path::new("/nowhere/dova")),
+            ("PI_CODING_AGENT_DIR", &pi),
+            ("WB_RUN", &recorded),
+        ]);
+        let page = wbd.page();
         Wbd {
-            stdin: child.stdin.take().unwrap(),
-            stdout: BufReader::new(child.stdout.take().unwrap()),
-            child,
+            wbd,
+            page,
             cwd: cwd.display().to_string(),
             _dir: dir,
         }
     }
 
     fn send(&mut self, line: Value) {
-        writeln!(self.stdin, "{line}").expect("wbd reads");
+        self.page.send(line);
     }
 
     /// The next line that `wanted` picks, skipping the others.
     fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Value {
-        loop {
-            let mut line = String::new();
-            assert!(self.stdout.read_line(&mut line).unwrap() > 0, "wbd hung up");
-            let line: Value = serde_json::from_str(&line).expect("JSON");
-            if wanted(&line) {
-                return line;
-            }
-        }
+        self.page.until(wanted)
     }
 
     /// Starts a conversation and waits for its turn to end. Returns its id.
@@ -136,13 +128,6 @@ fn kinds(view: &Value) -> Vec<&str> {
         .collect()
 }
 
-impl Drop for Wbd {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 /// What a recorded run must come out as, whichever agent it was.
 fn read_the_note_and_said_kiwi(view: &Value, tool: &str) {
     let entries = view["entries"].as_array().expect("entries");
@@ -178,6 +163,14 @@ fn a_run_of_claude_code() {
     let view = wbd.open(&id);
     read_the_note_and_said_kiwi(&view, "Read");
     assert_eq!(view["state"]["agent"], "claude");
+}
+
+#[test]
+fn a_conversation_outlives_the_page_that_started_it() {
+    let mut wbd = Wbd::start("pi.jsonl");
+    let id = wbd.talk("pi");
+    wbd.page = wbd.wbd.page();
+    read_the_note_and_said_kiwi(&wbd.open(&id), "read");
 }
 
 #[test]
@@ -225,7 +218,7 @@ fn a_session_pi_made_by_itself_opens_and_keeps_up_with_pi() {
     assert_eq!(kinds(&wbd.open("s1")), ["you", "text", "you", "text"]);
 
     // The workbench's own file of it holds less than Pi's: it was cut short when it was taken in.
-    let file = wbd._dir.path().join("data/conversations/s1.json");
+    let file = wbd.wbd.dir.path().join("data/conversations/s1.json");
     let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     kept["entries"] = json!([]);
     std::fs::write(&file, kept.to_string()).unwrap();

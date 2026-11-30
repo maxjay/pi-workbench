@@ -1,10 +1,11 @@
-//! wbd: the workbench's process inside WSL, next to the code and the agents.
-//! It reads the page's calls from stdin, one JSON object per line, and
-//! writes answers and events to stdout through one writer.
+//! wbd: the workbench's daemon inside WSL, next to the code and the agents. It runs on its
+//! own (see `daemon`), and pages connect to it over a WebSocket (see `pages`): JSON-RPC, one
+//! object per message.
 
 mod agent;
 mod codespaces;
 mod conversations;
+mod daemon;
 mod dova;
 mod error;
 mod files;
@@ -13,6 +14,7 @@ mod git;
 mod health;
 mod live;
 mod log;
+mod pages;
 mod places;
 mod pulls;
 mod repos;
@@ -22,6 +24,7 @@ mod tickets;
 mod watch;
 mod wb;
 
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -32,15 +35,15 @@ use error::Error;
 use log::LogKind;
 use protocol::{Answer, Call, CodespaceView, Event, Failure, FailureKind, Request};
 use terminals::Terminals;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinSet;
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::mpsc;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What wbd keeps between calls.
 struct Ctx {
-    /// wbd's one writer: lines for the page.
+    /// What wbd says on its own, for every page.
     out: mpsc::UnboundedSender<String>,
     /// Where wbd keeps its own files.
     data: PathBuf,
@@ -57,52 +60,72 @@ struct Ctx {
     watch: watch::Watch,
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
+const USAGE: &str =
+    "wbd start            start the workbench daemon unless it runs, and print how to reach it
+wbd start --hold     the same, then stay until input closes, keeping WSL up
+wbd stop             stop the daemon, and every agent and terminal it runs
+wbd serve            be the daemon, here
+wbd --version";
+
+fn main() -> ExitCode {
     // Under the name `wb` it is the command an agent runs, not the workbench's own process.
     let args: Vec<String> = std::env::args().collect();
     let named = args.first().map(|name| repos::name_of(Path::new(name)));
     if named.as_deref() == Some("wb") {
         return wb::client(&args[1..]);
     }
-    if args.get(1).map(String::as_str) == Some("--version") {
-        println!("{VERSION}");
-        return ExitCode::SUCCESS;
+    let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+    match rest.as_slice() {
+        ["--version"] => {
+            println!("{VERSION}");
+            ExitCode::SUCCESS
+        }
+        ["serve"] => serve(data_dir()),
+        ["start"] => daemon::start(&data_dir(), false),
+        ["start", "--hold"] => daemon::start(&data_dir(), true),
+        ["stop"] => daemon::stop(&data_dir()),
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
     }
+}
+
+/// The daemon: answers the pages that connect, until it is told to stop.
+#[tokio::main(flavor = "current_thread")]
+async fn serve(data: PathBuf) -> ExitCode {
+    // A Windows program run from WSL reaches Windows through a socket. The one a session was
+    // given goes when the session does; init's lasts as long as WSL. The daemon outlives the
+    // session that started it, and so do the agents and shells it starts.
+    let interop = Path::new("/run/WSL/1_interop");
+    if interop.exists() {
+        // Nothing else runs yet that reads the environment.
+        unsafe { std::env::set_var("WSL_INTEROP", interop) };
+    }
+    let _lock = match daemon::lock(&data) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            eprintln!("wbd is running already");
+            return ExitCode::FAILURE;
+        }
+        Err(err) => {
+            eprintln!("couldn't take {}: {err}", data.join("wbd.lock").display());
+            return ExitCode::FAILURE;
+        }
+    };
     // A bug that stops one call is written where the Log page shows it.
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::note(LogKind::Wbd, &format!("wbd failed: {info}"));
         before(info);
     }));
-    let data = data_dir();
     log::open(&data);
     log::note(LogKind::Wbd, &format!("wbd {VERSION} started"));
 
-    // Everything wbd says goes through this one writer, a line at a time.
-    // It stops when told to, after writing what was already said: the
-    // terminals keep a sender for as long as wbd runs, so the channel
-    // never closes by itself.
-    let (out, mut lines) = mpsc::unbounded_channel::<String>();
-    let (stop, mut stopped) = oneshot::channel::<()>();
-    let writer = tokio::spawn(async move {
-        let mut stdout = tokio::io::stdout();
-        loop {
-            let line = tokio::select! {
-                line = lines.recv() => line,
-                _ = &mut stopped => None,
-            };
-            let Some(line) = line else { break };
-            if write(&mut stdout, line).await.is_err() {
-                return;
-            }
-        }
-        while let Ok(line) = lines.try_recv() {
-            if write(&mut stdout, line).await.is_err() {
-                return;
-            }
-        }
-    });
+    // What wbd says on its own goes to every page.
+    let (out, events) = mpsc::unbounded_channel::<String>();
+    let pages = pages::Pages::default();
+    tokio::spawn(pages.clone().tell(events));
 
     // Where `wb` reaches this wbd. Without it the agents run as before.
     let door = wb::open(&data);
@@ -118,7 +141,7 @@ async fn main() -> ExitCode {
         places: places.clone(),
         terminals: Terminals::new(out.clone()),
         conversations: Conversations::new(&data, out.clone(), env, codespaces, places),
-        data,
+        data: data.clone(),
         dova: dova::Dova::default(),
         pulls: pulls::Pulls::default(),
         reviews: review::Reviews::default(),
@@ -154,46 +177,48 @@ async fn main() -> ExitCode {
     // Nothing is asked of dova unless the page asks: the checkouts of pull requests that ended
     // are removed when you complete or abandon one from here (`pulls.sweep`).
 
-    let _ = out.send(protocol::event(&Event::Ready {
-        version: VERSION.into(),
-    }));
-
-    // Each call is answered on its own, so a slow one doesn't hold up the rest.
-    let mut answering = JoinSet::new();
-    let mut calls = BufReader::new(tokio::io::stdin()).lines();
-    while let Ok(Some(line)) = calls.next_line().await {
-        if line.trim().is_empty() {
-            continue;
+    let listening = async {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let token = daemon::token()?;
+        daemon::announce(&data, listener.local_addr()?.port(), &token)?;
+        std::io::Result::Ok((listener, Arc::<str>::from(token)))
+    };
+    let (listener, token) = match listening.await {
+        Ok(listening) => listening,
+        Err(err) => {
+            eprintln!("couldn't listen for pages: {err}");
+            return ExitCode::FAILURE;
         }
-        // What you type in a terminal is handled here, in the order it came.
-        if line.contains(r#""method":"terminal.input""#)
-            || line.contains(r#""method":"terminal.resize""#)
-        {
-            let _ = out.send(respond(&ctx, &line).await);
-            continue;
+    };
+    let (Ok(mut terminate), Ok(mut interrupt)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        eprintln!("couldn't listen for signals");
+        return ExitCode::FAILURE;
+    };
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                if let Ok((stream, _)) = accepted {
+                    let page = pages::serve(ctx.clone(), pages.clone(), stream, token.clone());
+                    tokio::spawn(page);
+                }
+            }
+            _ = terminate.recv() => break,
+            _ = interrupt.recv() => break,
         }
-        let (out, ctx) = (out.clone(), ctx.clone());
-        answering.spawn(async move {
-            let _ = out.send(respond(&ctx, &line).await);
-        });
     }
 
-    // The page hung up. Finish what was asked, end the agents and the shells, then stop.
-    while answering.join_next().await.is_some() {}
+    // Told to stop: end the agents and the shells, then go.
+    daemon::withdraw(&data);
     ctx.conversations.shutdown();
     ctx.terminals.shutdown();
     if let Some(socket) = socket {
         let _ = std::fs::remove_file(socket);
     }
-    let _ = stop.send(());
-    let _ = writer.await;
+    log::note(LogKind::Wbd, "wbd stopped");
     ExitCode::SUCCESS
-}
-
-async fn write(stdout: &mut tokio::io::Stdout, mut line: String) -> std::io::Result<()> {
-    line.push('\n');
-    stdout.write_all(line.as_bytes()).await?;
-    stdout.flush().await
 }
 
 /// Where wbd keeps its own files: `WB_DATA_DIR`, or `workbench` in your data folder.

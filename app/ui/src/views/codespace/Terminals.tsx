@@ -7,6 +7,7 @@ import { Terminal as Xterm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show } from 'solid-js';
 import { createAction } from '../../components/action';
+import { connection } from '../../daemon';
 import type { Terminal } from '../../protocol/Terminal';
 import { closeTerminal, draw, openTerminal, printed, resize, terminalsIn, type } from '../../state/terminals';
 import { text } from '../../state/text';
@@ -153,6 +154,23 @@ function View(props: { terminal: Terminal; shown: boolean }) {
     resize(id, term.cols, term.rows);
   };
 
+  /** Whether it has been drawn once, from what wbd kept. */
+  let drawn = false;
+  // What it printed while the page was away is drawn again, from what wbd kept.
+  createEffect(
+    on(
+      connection,
+      async () => {
+        if (!drawn) return;
+        const kept = await printed(id).catch(() => undefined);
+        if (kept === undefined) return;
+        term.reset();
+        term.write(kept);
+      },
+      { defer: true },
+    ),
+  );
+
   onMount(async () => {
     // The font has to be loaded before xterm measures a character.
     await document.fonts.load(`13px ${token('--mono').split(',')[0]}`).catch(() => {});
@@ -161,6 +179,7 @@ function View(props: { terminal: Terminal; shown: boolean }) {
     // What it printed before this page drew it, then what it prints from now on.
     term.write(await printed(id).catch(() => ''));
     const stop = draw(id, (data) => term.write(data));
+    drawn = true;
     const watcher = new ResizeObserver(refit);
     watcher.observe(host);
     refit();

@@ -24,8 +24,12 @@ export { lists, open };
 
 onEvent((event) => {
   if (event.event === 'ready') {
-    // A new wbd runs no agents: what was working has stopped.
-    for (const id of Object.keys(open)) setOpen(id, 'state', { busy: false, ask: null });
+    // The page was away, or wbd started again: each open conversation is read as it is now.
+    for (const id of Object.keys(open)) {
+      ask({ method: 'conversation.open', params: { id } }, 'conversation')
+        .then((view) => setOpen(id, { state: view.state, entries: view.entries }))
+        .catch(() => setOpen(id, 'state', { busy: false, ask: null }));
+    }
     return;
   }
   if (event.event !== 'conversation') return;

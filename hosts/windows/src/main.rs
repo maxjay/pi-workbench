@@ -1,4 +1,4 @@
-//! One Win32 window, the embedded UI, and a line-oriented pipe to wbd in WSL.
+//! One Win32 window and the embedded UI, which talks to the wbd daemon in WSL over a WebSocket.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;

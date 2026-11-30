@@ -228,9 +228,15 @@ impl Terminals {
         }
     }
 
+    /// Every terminal.
+    pub fn list(&self) -> Vec<Terminal> {
+        self.terms().iter().map(|term| term.view()).collect()
+    }
+
     fn changed(&self) {
-        let list = self.terms().iter().map(|term| term.view()).collect();
-        let _ = self.out.send(protocol::event(&Event::Terminals { list }));
+        let _ = self
+            .out
+            .send(protocol::event(&Event::Terminals { list: self.list() }));
     }
 
     fn flush(&self) {

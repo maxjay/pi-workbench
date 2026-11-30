@@ -14,8 +14,7 @@ const drawing = new Map<string, (data: string) => void>();
 onEvent((event) => {
   if (event.event === 'terminals') setTerminals(event.list);
   else if (event.event === 'terminal') drawing.get(event.id)?.(event.data);
-  // A new wbd has no terminals: the old ones went with the old wbd.
-  else if (event.event === 'ready') setTerminals([]);
+  // A page that connects is told wbd's terminals right after `ready`.
 });
 
 /** Hears what a terminal prints from now on. Returns how to stop. */
