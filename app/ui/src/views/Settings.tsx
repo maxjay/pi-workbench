@@ -2,19 +2,38 @@
 // with and whether Claude Code asks before it acts, the two folders the workbench works in, and the other programs it
 // works with.
 
-import { createResource, For, Show } from 'solid-js';
+import { createResource, For, type Resource, Show } from 'solid-js';
 import { createAction } from '../components/action';
 import { count } from '../components/count';
 import { ask } from '../daemon';
 import type { Agent } from '../protocol/Agent';
 import type { Settings } from '../protocol/Settings';
-import { agentName, askOffer, defaultAgent, setDefaultAgent } from '../state/conversations';
+import {
+  agentName,
+  askOffer,
+  defaultAgent,
+  knowOffer,
+  offerFailed,
+  offers,
+  setDefaultAgent,
+} from '../state/conversations';
 import { health } from '../state/health';
-import { active, open } from '../state/tabs';
+import { open } from '../state/tabs';
 import { setTheme, type Theme, theme } from '../state/theme';
+
+/** The settings wbd keeps, as last asked, and a way to put a newer answer in. */
+interface Kept {
+  settings: Resource<Settings>;
+  set: (settings: Settings) => void;
+}
 
 export function SettingsPage() {
   const version = (agent: Agent) => (agent === 'pi' ? health()?.pi : health()?.claude);
+  // Asked once each time Settings is shown, for all of it.
+  const [settings, { mutate }] = createResource(
+    async () => (await ask({ method: 'settings.get' }, 'settings')) as Settings,
+  );
+  const kept: Kept = { settings, set: (now) => mutate(now) };
   return (
     <div class="home">
       <section class="section" aria-labelledby="agents">
@@ -54,11 +73,11 @@ export function SettingsPage() {
               </div>
             )}
           </For>
-          <ClaudeAsks />
+          <ClaudeAsks {...kept} />
         </div>
       </section>
 
-      <Folders />
+      <Folders {...kept} />
 
       <Show when={health()}>
         {(h) => (
@@ -109,13 +128,10 @@ export function SettingsPage() {
  * from any clone in the first. A pull request's checkout for the agent is made in the second,
  * and removed when the pull request ends.
  */
-function Folders() {
-  const [settings, { mutate }] = createResource(
-    () => active() === 'settings',
-    async () => (await ask({ method: 'settings.get' }, 'settings')) as Settings,
-  );
+function Folders(props: Kept) {
+  const settings = props.settings;
   const saving = createAction(async (next: { repos: string; own: string; organizations: string }) => {
-    mutate((await ask({ method: 'settings.set', params: next }, 'settings')) as Settings);
+    props.set((await ask({ method: 'settings.set', params: next }, 'settings')) as Settings);
   });
   /** What is kept now, as it would be written. The organizations are empty when none was written. */
   const kept = (now: Settings) => ({
@@ -206,13 +222,10 @@ function Folders() {
 }
 
 /** Whether Claude Code asks before it edits a file or runs a command, or does anything as Pi does. */
-function ClaudeAsks() {
-  const [settings, { mutate }] = createResource(
-    () => active() === 'settings',
-    async () => (await ask({ method: 'settings.get' }, 'settings')) as Settings,
-  );
+function ClaudeAsks(props: Kept) {
+  const settings = props.settings;
   const saving = createAction(async (asks: boolean) => {
-    mutate((await ask({ method: 'settings.claude', params: { asks } }, 'settings')) as Settings);
+    props.set((await ask({ method: 'settings.claude', params: { asks } }, 'settings')) as Settings);
   });
   const asks = () => settings.latest?.claudeAsks ?? false;
   return (
@@ -242,26 +255,46 @@ function ClaudeAsks() {
   );
 }
 
-/** Whether an agent is signed in, asked from the agent each time Settings is shown. */
+/**
+ * Whether an agent is signed in, from what it said when it was last asked. Starting an agent to
+ * ask it is slow, so it is asked only when it never was, or when you say to ask again.
+ */
 function SignedIn(props: { agent: Agent }) {
-  const [offer] = createResource(
-    () => active() === 'settings' && props.agent,
-    (agent) => askOffer(agent),
+  knowOffer(props.agent);
+  const again = createAction(() => askOffer(props.agent));
+  const check = () => (
+    <>
+      {' '}
+      <button type="button" class="link" disabled={again.busy()} onClick={() => void again.run()}>
+        {again.busy() ? 'asking it' : 'ask again'}
+      </button>
+    </>
   );
   return (
-    <Show when={!offer.error} fallback={<span class="note-failed"> · {String(offer.error?.message)}</span>}>
-      <Show when={offer.latest} fallback={<span class="dim"> · asking it</span>}>
+    <Show
+      when={offerFailed[props.agent] === undefined}
+      fallback={
+        <span class="note-failed">
+          {' '}
+          · {offerFailed[props.agent]}
+          {check()}
+        </span>
+      }
+    >
+      <Show when={offers[props.agent]} fallback={<span class="dim"> · asking it</span>}>
         {(o) => (
           <Show
             when={o().signedIn}
             fallback={
               <span class="note-failed">
                 {' '}
-                · not signed in. Run {props.agent === 'pi' ? 'pi' : 'claude'} in a terminal to sign in.
+                · not signed in. Run {props.agent === 'pi' ? 'pi' : 'claude'} in a terminal to sign in, then
+                {check()}
               </span>
             }
           >
             <span class="dim"> · signed in</span>
+            {check()}
           </Show>
         )}
       </Show>

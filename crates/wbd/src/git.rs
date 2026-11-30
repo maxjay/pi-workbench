@@ -16,6 +16,11 @@ async fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     call(dir, args, None, true).await.ok()
 }
 
+/// Runs git in `dir` as [`git`] does: quiet in the log, and None if it refused.
+pub async fn quiet(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    git(dir, args).await
+}
+
 /// Runs git in `dir`, giving what it printed, or why it failed. With `patience`, it is given
 /// up on after that long.
 pub async fn run(

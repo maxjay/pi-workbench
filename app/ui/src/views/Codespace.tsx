@@ -18,6 +18,7 @@ import {
   For,
   type JSX,
   Match,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -26,13 +27,15 @@ import {
 import { createAction } from '../components/action';
 import { Divider } from '../components/Divider';
 import { openPalette } from '../components/Palette';
-import { ask } from '../daemon';
+import { ask, onEvent } from '../daemon';
 import type { CodespaceView } from '../protocol/CodespaceView';
 import type { GitFile } from '../protocol/GitFile';
 import type { GitMark } from '../protocol/GitMark';
 import { codespaceById, forget } from '../state/codespaces';
 import { buffers, checkDisk, forgetBuffer } from '../state/editor';
-import { allFiles, readFolder, refreshGit, refreshRepo, repos } from '../state/repo';
+import { allFiles, readFolders, refreshGit, refreshRepo, repos } from '../state/repo';
+import { active, codespaceOf } from '../state/tabs';
+import { unwatch, watch } from '../state/watch';
 import { Chat } from './codespace/Chat';
 import { createEditor, type Peers } from './codespace/Editor';
 import { Terminals } from './codespace/Terminals';
@@ -228,7 +231,7 @@ function Page(props: { view: CodespaceView }) {
   /** Opens a folder in the tree and reads it at once, or shuts it. */
   const toggle = (folder: string) => {
     toggleFolder(id, folder);
-    if (ui().expanded.includes(folder)) void readFolder(root, folder);
+    if (ui().expanded.includes(folder)) void readFolders(root, [folder]);
   };
 
   // Ctrl P asks for every file only now: in a large repository that is a long list.
@@ -248,23 +251,56 @@ function Page(props: { view: CodespaceView }) {
   };
 
   onMount(() => {
-    void refresh();
-    // The open folders and git are asked again every few seconds, and the
-    // open files checked against the disk more often than that.
-    const repoTimer = setInterval(() => document.hidden || void refresh(), 5000);
-    const diskTimer = setInterval(async () => {
-      if (document.hidden) return;
-      const open = new Set(allTabs(ui().layout).flatMap((tab) => pathOf(tab) ?? []));
-      const fresh = await checkDisk([...open]).catch(() => new Map<string, string>());
-      for (const [path, text] of fresh) for (const made of editors.values()) made.editor.replace(path, text);
-    }, 1500);
     window.addEventListener('keydown', onKey);
-    onCleanup(() => {
-      clearInterval(repoTimer);
-      clearInterval(diskTimer);
-      window.removeEventListener('keydown', onKey);
-    });
+    onCleanup(() => window.removeEventListener('keydown', onKey));
   });
+
+  /** Whether this codespace's tab is the one shown. */
+  const shown = () => codespaceOf(active()) === id;
+  /** The files open in its editor. */
+  const openFiles = () => [...new Set(allTabs(ui().layout).flatMap((tab) => pathOf(tab) ?? []))];
+  /** Puts what is on disk in each open file that changed there and holds nothing unsaved. */
+  const takeFromDisk = async (paths: string[]) => {
+    const fresh = await checkDisk(paths).catch(() => new Map<string, string>());
+    for (const [path, text] of fresh) for (const made of editors.values()) made.editor.replace(path, text);
+  };
+
+  // Shown, it is read once, then again only where wbd says something changed on disk. What
+  // changed while another tab was shown is read when this one is shown again.
+  createEffect(
+    on(shown, (now) => {
+      if (!now) return;
+      void refresh();
+      void takeFromDisk(openFiles());
+    }),
+  );
+  /** What wbd watches while this codespace is shown. Its repos are known first, or it would be watched twice. */
+  const watched = createMemo(() => {
+    if (takes && (inside.state === 'unresolved' || inside.state === 'pending')) return undefined;
+    return {
+      dir: root,
+      repos: parts().map((part) => part.path),
+      folders: [root, ...ui().expanded.map(absolute)],
+      files: openFiles(),
+    };
+  });
+  createEffect(() => {
+    const now = watched();
+    if (shown() && now) watch(id, now);
+    else unwatch(id);
+  });
+  onCleanup(() => unwatch(id));
+  onCleanup(
+    onEvent((event) => {
+      if (event.event !== 'changed' || !shown()) return;
+      const inHere = (dir: string) =>
+        dir === root ? [''] : dir.startsWith(`${root}/`) ? [relative(dir)] : [];
+      const folders = event.folders.flatMap(inHere);
+      if (folders.length > 0) void readFolders(root, folders);
+      for (const repo of event.repos) void refreshGit(repo);
+      if (event.files.length > 0) void takeFromDisk(event.files);
+    }),
+  );
 
   /** A frame's size when a drag began. */
   let from = 0;

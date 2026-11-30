@@ -6,4 +6,4 @@ import type { Terminal } from "./Terminal";
 /**
  * What wbd says without being asked.
  */
-export type Event = { "event": "ready", version: string, } | { "event": "terminal", id: string, data: string, } | { "event": "terminals", list: Array<Terminal>, } | { "event": "conversation", id: string, changes: Array<Change>, } | { "event": "codespaces" } | { "event": "review", subscription: string, review: Review, sections: Array<string>, } | { "event": "reviewGone", subscription: string, };
+export type Event = { "event": "ready", version: string, } | { "event": "terminal", id: string, data: string, } | { "event": "terminals", list: Array<Terminal>, } | { "event": "conversation", id: string, changes: Array<Change>, } | { "event": "codespaces" } | { "event": "review", subscription: string, review: Review, sections: Array<string>, } | { "event": "reviewGone", subscription: string, } | { "event": "changed", folders: Array<string>, files: Array<string>, repos: Array<string>, };

@@ -28,8 +28,8 @@ use crate::log::{self, LogKind};
 use crate::places::Places;
 use crate::{repos, wb};
 
-/// How often what an agent says goes to the page. A reply streaming word
-/// by word is then a couple of dozen events a second, not hundreds.
+/// How long what an agent says is gathered before it goes to the page. A reply
+/// streaming word by word is then a couple of dozen events a second, not hundreds.
 const FLUSH: Duration = Duration::from_millis(40);
 /// A conversation's title is no longer than this.
 const TITLE: usize = 80;
@@ -425,7 +425,9 @@ impl Conversations {
             let (all, live) = (self.clone(), live.clone());
             async move {
                 let mut lines = BufReader::new(stdout).lines();
-                let mut flush = tokio::time::interval(FLUSH);
+                // When what was heard goes to the page. None while it has all of it: an agent
+                // waiting for you costs nothing.
+                let mut due: Option<tokio::time::Instant> = None;
                 loop {
                     tokio::select! {
                         line = lines.next_line() => {
@@ -433,9 +435,15 @@ impl Conversations {
                             if all.hear(&live, &line) {
                                 all.tell(&id, &live);
                                 all.save(&live);
+                                due = None;
+                            } else if due.is_none() {
+                                due = Some(tokio::time::Instant::now() + FLUSH);
                             }
                         }
-                        _ = flush.tick() => all.tell(&id, &live),
+                        () = async { tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)).await }, if due.is_some() => {
+                            due = None;
+                            all.tell(&id, &live);
+                        }
                     }
                 }
                 let _ = child.wait().await;

@@ -12,8 +12,8 @@ import type { Picture } from '../../protocol/Picture';
 import {
   agentName,
   answer,
-  askOffer,
   defaultAgent,
+  knowOffer,
   lists,
   offers,
   open,
@@ -102,7 +102,7 @@ export function Chat(props: {
   const talkingTo = () => conversation()?.state.agent ?? agent();
   createEffect(() => {
     const to = talkingTo();
-    if (!offers[to]) void askOffer(to).catch(() => {});
+    knowOffer(to);
   });
   const picked = (): Picked => {
     const state = conversation()?.state;

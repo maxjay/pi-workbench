@@ -1,6 +1,7 @@
 //! Terminals: shells in pseudo-terminals, in a codespace's folder. What each
-//! prints goes to the page as it comes, gathered up every [`FLUSH`], and the
-//! last of it is kept so a terminal can be drawn again.
+//! prints goes to the page as it comes, gathered over [`FLUSH`], and the
+//! last of it is kept so a terminal can be drawn again. Nothing runs while no
+//! terminal prints and nothing is typed.
 
 use std::ffi::CStr;
 use std::fs::File;
@@ -14,14 +15,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use protocol::{Event, Terminal};
+use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::time::Instant;
 
 use crate::error::Error;
 
-/// How often what terminals printed goes to the page.
+/// How long what a terminal prints is gathered before it goes to the page.
 const FLUSH: Duration = Duration::from_millis(30);
-/// How often each is checked for what runs in it.
-const LOOK: Duration = Duration::from_millis(700);
+/// What runs in each terminal is looked at this long after the last that was printed or typed,
+/// and at most this often while it goes on.
+const LOOK: Duration = Duration::from_millis(500);
 /// How much of what a terminal printed is kept, in bytes.
 const KEPT: usize = 256 * 1024;
 
@@ -31,6 +35,8 @@ pub struct Terminals {
     next: Arc<AtomicU64>,
     /// wbd's one writer: lines for the page.
     out: UnboundedSender<String>,
+    /// Told when a terminal printed, or was typed in.
+    stirred: Arc<Notify>,
 }
 
 struct Term {
@@ -57,20 +63,35 @@ impl Terminals {
             all: Arc::default(),
             next: Arc::new(AtomicU64::new(1)),
             out,
+            stirred: Arc::default(),
         }
     }
 
-    /// Sends what terminals print, and notices what runs in them.
+    /// Sends what terminals print, and notices what runs in them. A command that starts or
+    /// ends shows in what is printed or typed: the shell's prompt goes or comes back.
     pub fn start(&self) {
         let terminals = self.clone();
         tokio::spawn(async move {
-            let mut flush = tokio::time::interval(FLUSH);
-            let mut look = tokio::time::interval(LOOK);
+            let mut looked = Instant::now();
+            let mut look_at: Option<Instant> = None;
             loop {
                 tokio::select! {
-                    _ = flush.tick() => terminals.flush(),
-                    _ = look.tick() => terminals.look(),
+                    () = terminals.stirred.notified() => {}
+                    () = until(look_at) => {
+                        look_at = None;
+                        terminals.look();
+                        looked = Instant::now();
+                        continue;
+                    }
                 }
+                // What follows at once goes with it.
+                tokio::time::sleep(FLUSH).await;
+                terminals.flush();
+                if looked.elapsed() >= LOOK {
+                    terminals.look();
+                    looked = Instant::now();
+                }
+                look_at = Some(Instant::now() + LOOK);
             }
         });
     }
@@ -139,8 +160,8 @@ impl Terminals {
 
         // Reads what it prints until the shell and all it started are gone.
         std::thread::spawn({
-            let term = term.clone();
-            move || read(&term, reader)
+            let (term, stirred) = (term.clone(), self.stirred.clone());
+            move || read(&term, reader, &stirred)
         });
         // A shell that exits closes its terminal, as in an editor.
         std::thread::spawn({
@@ -167,7 +188,9 @@ impl Terminals {
         let term = self.get(id)?;
         (&term.master)
             .write_all(data.as_bytes())
-            .map_err(|err| Error::io(Path::new("a terminal"), err))
+            .map_err(|err| Error::io(Path::new("a terminal"), err))?;
+        self.stirred.notify_one();
+        Ok(())
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), Error> {
@@ -260,7 +283,7 @@ impl Term {
 }
 
 /// Reads what a terminal prints, keeping the last of it, until it closes.
-fn read(term: &Term, mut master: File) {
+fn read(term: &Term, mut master: File, stirred: &Notify) {
     let mut buffer = [0u8; 16 * 1024];
     let mut carry: Vec<u8> = Vec::new();
     loop {
@@ -276,6 +299,7 @@ fn read(term: &Term, mut master: File) {
             continue;
         }
         term.pending.lock().expect("not poisoned").push_str(&text);
+        stirred.notify_one();
         let mut kept = term.kept.lock().expect("not poisoned");
         kept.push_str(&text);
         if kept.len() > KEPT {
@@ -362,6 +386,14 @@ fn command_line(pid: i32) -> Option<String> {
     } else {
         line
     })
+}
+
+/// When `due` comes. Never, without one.
+async fn until(due: Option<Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due).await,
+        None => std::future::pending().await,
+    }
 }
 
 #[cfg(test)]

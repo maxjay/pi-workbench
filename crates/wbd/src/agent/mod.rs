@@ -119,10 +119,21 @@ pub async fn offer(agent: Agent) -> Result<Offer, Error> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|err| failed(err.to_string()))?;
+    // What it prints of its own is why, when it doesn't answer.
+    let mut printed = BufReader::new(child.stderr.take().expect("stderr is piped")).lines();
+    let said = tokio::spawn(async move {
+        let mut last = String::new();
+        while let Ok(Some(line)) = printed.next_line().await {
+            if !line.trim().is_empty() {
+                last = line;
+            }
+        }
+        last
+    });
     let mut stdin = child.stdin.take().expect("stdin is piped");
     for ask in &asks {
         stdin
@@ -148,7 +159,15 @@ pub async fn offer(agent: Agent) -> Result<Offer, Error> {
     };
     let in_time = tokio::time::timeout(OFFER_PATIENCE, hear).await.is_ok();
     if !in_time || answers.len() < asks.len() {
-        return Err(failed("it didn't answer".into()));
+        let _ = child.start_kill();
+        // What it started can keep its output open: it is not waited for long.
+        let last = tokio::time::timeout(Duration::from_millis(500), said).await;
+        let why = match last {
+            Ok(Ok(last)) if !last.is_empty() => format!("it didn't answer. It said: {last}"),
+            _ if in_time => "it stopped without answering".to_string(),
+            _ => format!("it didn't answer in {} s", OFFER_PATIENCE.as_secs()),
+        };
+        return Err(failed(why));
     }
     Ok(match agent {
         Agent::Pi => pi::offer(&answers),

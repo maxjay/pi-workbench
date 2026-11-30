@@ -60,29 +60,35 @@ function withRead(dir: string, paths: string[], listings: (Listing | undefined)[
  */
 const changes = <T>(fresh: T) => reconcile(fresh, { key: null, merge: true });
 
-/** For each codespace, whether git is being asked now, when it last answered and how long that took. */
-const gitting = new Map<string, { busy: boolean; done: number; took: number }>();
+/** The folders git is being asked about now, each with whether to ask once more when it answers. */
+const gitting = new Map<string, { again: boolean }>();
 
 /**
- * Asks git where a folder stands, apart from its tree. It is not asked again while it is
- * being asked, nor sooner after an answer than the answer took: where `git status` takes ten
- * seconds, it does not run all the time.
+ * Asks git where a folder stands, apart from its tree. Asked again while git is still at it,
+ * git is asked once more when it answers: however many changes came meanwhile, where
+ * `git status` takes ten seconds, it runs twice and not ten times.
  */
 export async function refreshGit(dir: string) {
-  const last = gitting.get(dir);
-  if (last && (last.busy || Date.now() - last.done < last.took)) return;
-  const started = Date.now();
-  gitting.set(dir, { busy: true, done: 0, took: 0 });
+  const going = gitting.get(dir);
+  if (going) {
+    going.again = true;
+    return;
+  }
+  const now = { again: false };
+  gitting.set(dir, now);
   try {
-    const git = await ask({ method: 'git.status', params: { dir } }, 'git');
-    // The tree is first: git's answer is put with a folder that was read.
-    await asking.get(dir);
-    if (repos[dir]) setRepos(dir, 'git', changes(git.status));
-    else setRepos(dir, { folders: {}, git: git.status });
+    do {
+      now.again = false;
+      const git = await ask({ method: 'git.status', params: { dir } }, 'git');
+      // The tree is first: git's answer is put with a folder that was read.
+      await asking.get(dir);
+      if (repos[dir]) setRepos(dir, 'git', changes(git.status));
+      else setRepos(dir, { folders: {}, git: git.status });
+    } while (now.again);
   } catch {
     // wbd went away. The next time is asked as any other.
   } finally {
-    gitting.set(dir, { busy: false, done: Date.now(), took: Date.now() - started });
+    gitting.delete(dir);
   }
 }
 
@@ -107,10 +113,10 @@ export function refreshRepo(dir: string, open: string[]) {
   return going;
 }
 
-/** Reads one folder of a codespace now, for when it is opened in the tree. */
-export async function readFolder(dir: string, path: string) {
-  const listing = await read(dir, path);
-  if (repos[dir]) setRepos(dir, 'folders', changes(withRead(dir, [path], [listing])));
+/** Reads folders of a codespace now: one opened in the tree, or ones wbd said changed. */
+export async function readFolders(dir: string, paths: string[]) {
+  const listings = await Promise.all(paths.map((path) => read(dir, path)));
+  if (repos[dir]) setRepos(dir, 'folders', changes(withRead(dir, paths, listings)));
 }
 
 /** Every file in a codespace, relative to it, to find one by name. */

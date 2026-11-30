@@ -135,14 +135,38 @@ export interface Picked {
 
 /** What each agent offers, as last asked. */
 const [offers, setOffers] = createStore<Partial<Record<Agent, Offer>>>({});
+/** Why an agent could not be asked, when it was last asked. */
+const [offerFailed, setOfferFailed] = createStore<Partial<Record<Agent, string>>>({});
+/** Each agent being asked now, so two askers share one answer. */
+const offering = new Map<Agent, Promise<Offer>>();
 
-export { offers };
+export { offerFailed, offers };
 
-/** Asks an agent what it offers: its models, their efforts, whether it is signed in. */
-export async function askOffer(agent: Agent) {
-  const offer = await ask({ method: 'agent.offer', params: { agent } }, 'offer');
-  setOffers(agent, offer);
-  return offer;
+/**
+ * Asks an agent what it offers: its models, their efforts, whether it is signed in. The agent
+ * is started to be asked, which is slow, so this is for when it was never asked, or you say to.
+ */
+export function askOffer(agent: Agent) {
+  const going = offering.get(agent);
+  if (going) return going;
+  const asked = ask({ method: 'agent.offer', params: { agent } }, 'offer')
+    .then((offer) => {
+      setOffers(agent, offer);
+      setOfferFailed(agent, undefined);
+      return offer;
+    })
+    .catch((err: unknown) => {
+      setOfferFailed(agent, err instanceof Error ? err.message : String(err));
+      throw err;
+    })
+    .finally(() => offering.delete(agent));
+  offering.set(agent, asked);
+  return asked;
+}
+
+/** Asks an agent what it offers if it was never asked. One that failed is asked again only when you say. */
+export function knowOffer(agent: Agent) {
+  if (!offers[agent] && offerFailed[agent] === undefined) void askOffer(agent).catch(() => {});
 }
 
 /** What a new conversation with each agent starts on: what you last picked. Kept in the window's own storage. */

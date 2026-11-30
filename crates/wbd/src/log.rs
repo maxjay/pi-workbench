@@ -14,7 +14,7 @@ use std::fmt::Display;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use protocol::LogRunning;
@@ -84,6 +84,8 @@ struct Log {
 }
 
 static LOG: Mutex<Log> = Mutex::new(Log::new());
+/// Wakes the clock when something starts: it sleeps until something is due.
+static STARTED: Condvar = Condvar::new();
 
 /// A failure somewhere else must not take the log with it.
 fn log() -> MutexGuard<'static, Log> {
@@ -176,11 +178,17 @@ impl Log {
     }
 
     /// Writes what has run for long as still running. So something that never ends is in the
-    /// file, even if wbd ends before it does.
-    fn tick(&mut self) {
+    /// file, even if wbd ends before it does. Gives how long until the next is due, if any.
+    fn tick(&mut self) -> Option<Duration> {
+        let mut next: Option<Duration> = None;
         for at in 0..self.going.len() {
             let going = &mut self.going[at];
-            if going.told || going.since.elapsed() < STILL {
+            if going.told {
+                continue;
+            }
+            let ran = going.since.elapsed();
+            if ran < STILL {
+                next = Some(next.map_or(STILL - ran, |next| next.min(STILL - ran)));
                 continue;
             }
             going.told = true;
@@ -188,6 +196,7 @@ impl Log {
             let (kind, text) = (going.kind, said(going, &outcome));
             self.line(kind, &text);
         }
+        next
     }
 
     /// What was written to the file after byte `after`, and where the file ends now. With
@@ -243,13 +252,21 @@ fn said(going: &Going, outcome: &str) -> String {
 }
 
 /// Starts the file in `dir`, and the clock that writes what is still running. The clock has
-/// a thread of its own, so it also writes while wbd's own thread is held up.
+/// a thread of its own, so it also writes while wbd's own thread is held up. It sleeps until
+/// something is due, or until something starts.
 pub fn open(dir: &Path) {
     log().open(dir);
     std::thread::spawn(|| {
+        let mut log = log();
         loop {
-            std::thread::sleep(Duration::from_secs(1));
-            log().tick();
+            log = match log.tick() {
+                Some(due) => STARTED
+                    .wait_timeout(log, due)
+                    .map_or_else(|poisoned| poisoned.into_inner().0, |(log, _)| log),
+                None => STARTED
+                    .wait(log)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            };
         }
     });
 }
@@ -264,6 +281,7 @@ pub struct Running {
 /// seconds: see the top of this file.
 pub fn begin(kind: LogKind, what: &str, place: Option<&str>, quiet: bool) -> Running {
     let id = log().begin(kind, what, place, quiet);
+    STARTED.notify_one();
     Running { id, ended: false }
 }
 

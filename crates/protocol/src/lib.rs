@@ -84,6 +84,19 @@ pub enum Call {
     /// When each file last changed.
     #[serde(rename = "files.stat")]
     FilesStat { paths: Vec<String> },
+    /// What the page shows, so wbd says when it changes on disk: the codespace's folder `dir`,
+    /// the repos in it, the folders open in its tree and the files open in its editor. It
+    /// replaces what was asked before. No `dir` stops it.
+    #[serde(rename = "watch")]
+    Watch {
+        dir: Option<String>,
+        #[serde(default)]
+        repos: Vec<String>,
+        #[serde(default)]
+        folders: Vec<String>,
+        #[serde(default)]
+        files: Vec<String>,
+    },
 
     /// Where the repository `dir` is in stands.
     #[serde(rename = "git.status")]
@@ -561,6 +574,13 @@ pub enum Event {
     },
     /// An opened pull request is no longer kept up to date. Open it again.
     ReviewGone { subscription: String },
+    /// Something changed on disk in what is watched: the folders whose list changed, the files
+    /// written, and the repos where git may stand elsewhere now. Each is named as it was given.
+    Changed {
+        folders: Vec<String>,
+        files: Vec<String>,
+        repos: Vec<String>,
+    },
 }
 
 /// Why a call wasn't answered: a JSON-RPC error.

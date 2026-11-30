@@ -19,6 +19,7 @@ mod repos;
 mod review;
 mod terminals;
 mod tickets;
+mod watch;
 mod wb;
 
 use std::path::{Path, PathBuf};
@@ -53,6 +54,7 @@ struct Ctx {
     /// The pull requests dova keeps up to date.
     live: live::Live,
     forms: tickets::Forms,
+    watch: watch::Watch,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -122,6 +124,7 @@ async fn main() -> ExitCode {
         reviews: review::Reviews::default(),
         live: live::Live::default(),
         forms: tickets::Forms::default(),
+        watch: watch::Watch::start(out.clone()),
     });
     ctx.terminals.start();
     if let Some(door) = door {
@@ -237,13 +240,17 @@ async fn respond(ctx: &Ctx, line: &str) -> String {
 }
 
 /// Writes a call in the log, with what it was given. What you type in a terminal and the
-/// reading of the log itself are left out. What the page asks every few seconds is quiet.
+/// reading of the log itself are left out. What the page asks whenever something on disk
+/// changes is quiet.
 fn written(call: &Call) -> Option<log::Running> {
     let quiet = match call {
         Call::LogRead { .. } | Call::TerminalInput { .. } | Call::TerminalResize { .. } => {
             return None;
         }
-        Call::GitStatus { .. } | Call::FilesStat { .. } => true,
+        Call::GitStatus { .. }
+        | Call::FilesStat { .. }
+        | Call::FolderRead { .. }
+        | Call::Watch { .. } => true,
         _ => false,
     };
     let said = serde_json::to_value(call).ok()?;
@@ -371,6 +378,20 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Answer, Error> {
         Call::FilesStat { paths } => Answer::Stat {
             modified: files::stat(&paths),
         },
+        Call::Watch {
+            dir,
+            repos,
+            folders,
+            files,
+        } => {
+            ctx.watch.set(watch::Wanted {
+                dir,
+                repos,
+                folders,
+                files,
+            });
+            Answer::Done
+        }
 
         Call::GitStatus { dir } => Answer::Git {
             status: git::status(Path::new(&dir)).await,
