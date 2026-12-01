@@ -1,4 +1,9 @@
 /target/
-/artifacts/
-.DS_Store
+.claude/
+node_modules/
+/app/ui/dist/
+# Generated files left by older Windows builds.
+/app/src-tauri/gen/
 *.log
+# Put beside the page by the publish step, never committed.
+/site/public/workbench.exe

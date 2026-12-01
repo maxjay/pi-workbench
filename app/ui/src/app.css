@@ -1,0 +1,2110 @@
+/* Base */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  /* Scrollbars in the app's own colours, thin, wherever something scrolls. */
+  scrollbar-color: var(--faint) transparent;
+  scrollbar-width: thin;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font: calc(13px * var(--text)) / 1.5 var(--mono);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+:focus-visible {
+  outline: 1px solid var(--dim);
+  outline-offset: 2px;
+}
+
+h1,
+h2 {
+  font-family: var(--display);
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+svg.glyph {
+  display: block;
+  fill: currentColor;
+}
+
+.dim {
+  color: var(--dim);
+}
+
+/* The window: one row on top, the page under it */
+
+.window {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* The top row: the mark, the tabs, and on the right what wbd found */
+
+.top {
+  height: var(--top);
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.top-mark {
+  display: flex;
+  align-items: center;
+  padding-right: 16px;
+  color: var(--accent);
+}
+
+.tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.tab {
+  display: flex;
+  align-items: stretch;
+  color: var(--dim);
+}
+
+.tab:hover {
+  background: var(--hover);
+}
+
+/* The tab you are on has the accent under it. */
+.tab[data-current="true"] {
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.tab-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A pull request's or a ticket's number is in its own colour, on the tab as everywhere else. */
+.tab-id {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab .dot {
+  flex-shrink: 0;
+  margin-left: 0;
+}
+
+.top-gap {
+  flex: 1;
+}
+
+.top-status {
+  display: flex;
+  align-items: center;
+  font-size: calc(12px * var(--text));
+  color: var(--dim);
+}
+
+.top-status[data-status="down"] {
+  color: var(--failed);
+}
+
+/* Shared parts */
+
+.button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.button:hover {
+  background: var(--hover);
+}
+
+.note-failed {
+  color: var(--failed);
+}
+
+/* Home */
+
+.home {
+  width: min(1080px, 100% - 64px);
+  margin: 0 auto;
+  padding: 36px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.home-down {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.section h2 {
+  font-size: calc(22px * var(--text));
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+
+.facts > * {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.facts > :nth-last-child(-n + 2) {
+  border-bottom: 1px solid var(--line);
+}
+
+.facts dt {
+  color: var(--dim);
+}
+
+.page {
+  height: 100%;
+}
+
+.page[hidden] {
+  display: none;
+}
+
+/* Shared parts: rows, bars, the strip of tabs inside a page */
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.row[aria-current="true"] {
+  background: var(--picked);
+}
+
+.button:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+.button-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+  font-weight: 500;
+}
+
+.button-primary:hover {
+  background: var(--ink);
+}
+
+.mark {
+  font-size: calc(12px * var(--text));
+}
+
+.mark[data-state="working"] {
+  color: var(--working);
+}
+
+.mark[data-state="ok"] {
+  color: var(--ok);
+}
+
+.mark[data-state="failed"] {
+  color: var(--failed);
+}
+
+.bar {
+  height: var(--bar);
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.strip {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 0 12px;
+  overflow: hidden;
+}
+
+.strip-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.strip-tab:hover {
+  background: var(--hover);
+}
+
+.strip-tab[aria-pressed="true"],
+.strip-tab[data-current="true"] {
+  color: var(--ink);
+  border-bottom: 2px solid var(--ink);
+  margin-bottom: -1px;
+}
+
+.strip-tab-closable {
+  padding: 0;
+}
+
+.strip-open {
+  height: 100%;
+  padding: 0 4px 0 8px;
+}
+
+.strip-close {
+  width: 24px;
+  text-align: center;
+  color: var(--dim);
+}
+
+.strip-close:hover {
+  color: var(--ink);
+}
+
+.tab .strip-close {
+  margin-left: -8px;
+}
+
+/* Home's lists */
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.rows-none {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Home's tables are all one table: your tickets, your pull requests, the ones to review, your
+   codespaces. A line on top, and one under every row. A row is 44px high and has four columns: a
+   short lead, the name, and two facts about it. So the names start at one place in every table,
+   and the facts stand under each other from one table to the next. No table has a head: a fact
+   is a word that says what it is. A fact with nothing to say is left empty. */
+.table-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 190px 210px;
+  column-gap: 20px;
+  align-items: center;
+  height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+
+.table-row > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.table-name {
+  font-size: calc(14px * var(--text));
+  font-weight: 500;
+}
+
+/* A few quiet words after a name: that a pull request is a draft, where a codespace's folder is. */
+.table-aside {
+  margin-left: 12px;
+  font-size: calc(12px * var(--text));
+  font-weight: 400;
+  color: var(--dim);
+}
+
+/* What the next rows are in: the repo of pull requests. It shuts and opens them. It has more room
+   over it than a row, so the groups stand apart. */
+.table-group {
+  gap: 8px;
+  height: 56px;
+  padding-top: 16px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.table-group .dim {
+  font-weight: 400;
+}
+
+.table-group[aria-expanded="false"] {
+  color: var(--dim);
+}
+
+.table-row [data-state="failed"] {
+  color: var(--failed);
+}
+
+.table-row [data-state="running"] {
+  color: var(--working);
+}
+
+/* A codespace: lists on the left, the thing you picked in the middle */
+
+/* Left: lists. Middle: what you picked, terminals under it. Right: the agent.
+   While nothing is open in the middle, the agent has it. */
+.columns {
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-columns: var(--left, 320px) minmax(0, 1fr) var(--chat, 400px);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "left middle chat"
+    "left terms chat";
+}
+
+.columns[data-chat="middle"] {
+  grid-template-areas:
+    "left chat chat"
+    "left terms terms";
+}
+
+.left {
+  grid-area: left;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+}
+
+.left-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 0;
+}
+
+.left-note {
+  padding: 6px 20px;
+}
+
+/* One kind of change, as source control lists them: its name folds it away. */
+.changes {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+
+.changes-head {
+  height: 28px;
+  gap: 6px;
+  padding: 0 20px 0 12px;
+  font-weight: 600;
+}
+
+.changes-arrow {
+  flex-shrink: 0;
+  color: var(--dim);
+  transform: rotate(90deg);
+}
+
+.changes-head[aria-expanded="false"] .changes-arrow {
+  transform: none;
+}
+
+.changes-count {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--picked);
+  color: var(--quiet-ink);
+  font-size: calc(11px * var(--text));
+  font-weight: 400;
+  text-align: center;
+}
+
+.changes-row {
+  padding-left: 28px;
+}
+
+/* The folder a changed file is in, after its name. */
+.changes-dir {
+  margin-left: 8px;
+  color: var(--dim);
+  font-size: calc(12px * var(--text));
+}
+
+/* A repo's name over its changes, in a codespace that holds several. */
+.left-group {
+  padding: 12px 20px 0;
+  font-weight: 600;
+}
+
+/* A cell whose words are cut where the column ends. */
+.table-clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A cell that has the rest of its row, where the row has nothing after it. */
+.table-rest {
+  grid-column: 3 / -1;
+}
+
+/* One of several things listed in a cell. */
+.table-item + .table-item {
+  margin-left: 20px;
+}
+
+.tree-row {
+  height: 26px;
+  padding: 0 20px;
+}
+
+.tree-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-folder {
+  color: var(--dim);
+}
+
+.tree-folder[aria-expanded="true"] {
+  color: var(--ink);
+}
+
+.middle {
+  grid-area: middle;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The middle: groups of tabs, split side by side or one above the other. */
+.middle > *,
+.split-part {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.split {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.split[data-dir="row"] {
+  flex-direction: row;
+}
+
+.split[data-dir="column"] {
+  flex-direction: column;
+}
+
+.group {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* With more than one group, the one files open in says so on its strip. */
+.group[data-focused="true"] > .strip {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* A narrow group's tabs scroll sideways. */
+.group > .strip {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.group > .strip > * {
+  flex-shrink: 0;
+}
+
+/* Where a dragged tab would go: half the group on an edge, all of it in the middle. */
+.drop {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+}
+
+.drop-zone {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  transition: inset 80ms ease-out;
+}
+
+.drop-zone[data-edge="left"] {
+  inset: 0 50% 0 0;
+}
+
+.drop-zone[data-edge="right"] {
+  inset: 0 0 0 50%;
+}
+
+.drop-zone[data-edge="top"] {
+  inset: 0 0 50% 0;
+}
+
+.drop-zone[data-edge="bottom"] {
+  inset: 50% 0 0 0;
+}
+
+/* A line to drag. It is thin to see, and wider to catch with the pointer. */
+.divider {
+  position: absolute;
+  z-index: 5;
+}
+
+.divider::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.divider[data-axis="x"] {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  cursor: col-resize;
+}
+
+.divider[data-axis="x"]::after {
+  inset: 0 -4px;
+}
+
+.divider[data-axis="y"] {
+  left: 0;
+  right: 0;
+  height: 1px;
+  cursor: row-resize;
+}
+
+.divider[data-axis="y"]::after {
+  inset: -4px 0;
+}
+
+.divider:hover,
+.divider:active {
+  background: var(--accent);
+}
+
+/* Between two groups it is the line between them. */
+.split > .divider {
+  position: relative;
+  flex: 0 0 1px;
+  background: var(--line);
+}
+
+.split > .divider:hover,
+.split > .divider:active {
+  background: var(--accent);
+}
+
+.divider-left {
+  left: calc(var(--left, 320px) - 1px);
+}
+
+.divider-chat {
+  right: calc(var(--chat, 400px) - 1px);
+}
+
+.divider-terms {
+  top: -1px;
+}
+
+/* While a line is dragged, nothing is selected and nothing else takes the pointer. */
+body[data-dragging] {
+  user-select: none;
+}
+
+body[data-dragging="x"] {
+  cursor: col-resize;
+}
+
+body[data-dragging="y"] {
+  cursor: row-resize;
+}
+
+body[data-dragging] iframe,
+body[data-dragging] .xterm,
+body[data-dragging] .cm-editor {
+  pointer-events: none;
+}
+
+.columns[data-chat="middle"] .middle {
+  display: none;
+}
+
+.editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* A tab that isn't a file has the middle to itself. */
+.editor[hidden] {
+  display: none;
+}
+
+/* The file, and beside it, when changes are shown side by side, the file as it was. */
+.editor-sides {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.editor-sides[data-hidden="true"] {
+  display: none;
+}
+
+.editor-host {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-was {
+  border-right: 1px solid var(--line);
+}
+
+.editor-was[hidden] {
+  display: none;
+}
+
+/* Over a changed file: what its changes are since, and how they are shown. */
+.editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: calc(12px * var(--text));
+}
+
+.editor-bar-back {
+  margin-left: 10px;
+}
+
+.editor-layout {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+}
+
+.editor-layout > button {
+  height: 22px;
+  padding: 0 10px;
+  color: var(--dim);
+}
+
+.editor-layout > button + button {
+  border-left: 1px solid var(--line);
+}
+
+.editor-layout > button[aria-pressed="true"] {
+  background: var(--picked);
+  color: var(--ink);
+}
+
+.editor-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.editor-note > :first-child {
+  flex: 1;
+}
+
+.editor-empty {
+  padding: 32px 24px;
+  color: var(--dim);
+}
+
+.gone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 48px;
+}
+
+/* The list over everything: Ctrl K, Ctrl P, and opening a folder */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 96px;
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+}
+
+/* The backdrop is a button: pressing anywhere outside the list closes it. */
+.scrim-close {
+  position: absolute;
+  inset: 0;
+  cursor: default;
+}
+
+.palette {
+  position: relative;
+  width: min(640px, 100% - 48px);
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+}
+
+.palette-input {
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  outline: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(14px * var(--text));
+}
+
+.palette-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0;
+}
+
+.palette-row {
+  height: 32px;
+  padding: 0 16px;
+}
+
+.palette-row > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-detail {
+  flex: 1;
+  min-width: 0;
+}
+
+.palette-group {
+  font-size: calc(12px * var(--text));
+}
+
+.palette-none {
+  padding: 8px 16px;
+}
+
+.folder-path {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.folder-path label {
+  padding-left: 16px;
+}
+
+.folder-path .palette-input {
+  border-bottom: 0;
+  padding-left: 10px;
+}
+
+.folder-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+}
+
+/* Terminals, under the editor */
+
+.terminals {
+  position: relative;
+  grid-area: terms;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.terminals-bar {
+  border-bottom: 0;
+}
+
+.terminals-body {
+  height: var(--terms, 220px);
+  padding: 0 0 8px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.terminals-body[hidden],
+.terminal[hidden] {
+  display: none;
+}
+
+.terminal {
+  height: 100%;
+}
+
+.strip-note {
+  display: flex;
+  align-items: center;
+  font-size: calc(12px * var(--text));
+}
+
+.strip-tab:disabled {
+  cursor: default;
+}
+
+/* A square that says a state */
+.dot {
+  width: 7px;
+  height: 7px;
+  margin-left: 8px;
+  display: inline-block;
+}
+
+.dot[data-state="working"] {
+  background: var(--working);
+}
+
+.dot[data-state="asking"] {
+  background: var(--asking);
+}
+
+/* The agent */
+
+.chat {
+  grid-area: chat;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Beside something else, the agent's column is a shade above the paper, and what is set apart in
+   it goes down to the paper. */
+.columns[data-chat="right"] .chat,
+.pr-cols > .chat {
+  border-left: 1px solid var(--line);
+  background: var(--beside);
+  --ground: var(--paper);
+}
+
+.chat-head {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 0 12px 0 20px;
+}
+
+.chat-agent {
+  display: flex;
+  align-items: center;
+  color: var(--agent);
+}
+
+.chat-busy {
+  align-self: center;
+  font-size: calc(12px * var(--text));
+  color: var(--working);
+}
+
+.chat-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-title:hover {
+  color: var(--ink);
+}
+
+.chat-list {
+  max-height: 240px;
+  overflow: auto;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.chat-list-row {
+  height: 30px;
+  padding: 0 20px;
+}
+
+/* The bar it scrolls by always has its place, so the words do not move when it comes. */
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  padding: 20px 14px 20px 20px;
+}
+
+/* Beside other things the conversation keeps a width that reads well. */
+.chat-entries,
+.chat-foot > * {
+  width: min(760px, 100%);
+  margin: 0 auto;
+}
+
+/* With the middle to itself it fills it, as a terminal would. */
+.columns[data-chat="middle"] :is(.chat-entries, .chat-foot > *) {
+  width: 100%;
+}
+
+.columns[data-chat="middle"] :is(.chat-log, .chat-foot) {
+  padding-left: 32px;
+  padding-right: 32px;
+}
+
+.chat-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* What you said is a block of its own. What the agent did follows under its name. */
+.entry-mine {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  background: var(--ground);
+  border-left: 2px solid var(--accent);
+}
+
+/* What is said is set in the letters people read. Code keeps its own. */
+.entry-you,
+.chat-entries .markdown,
+.chat-empty {
+  font-family: var(--display);
+  font-size: calc(15px * var(--text));
+  line-height: 1.5;
+}
+
+.entry-where {
+  margin-left: 8px;
+  color: var(--dim);
+}
+
+.entry-where:hover {
+  color: var(--ink);
+}
+
+/* Who speaks: small, but dark enough to read. */
+.entry-who,
+.entry-agent {
+  font-size: calc(12px * var(--text));
+  color: var(--quiet-ink);
+}
+
+.entry-agent {
+  margin-bottom: -8px;
+}
+
+.entry-you {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-earlier {
+  align-self: flex-start;
+}
+
+/* One line that opens: what the agent thought, or what it ran. */
+.fold {
+  display: flex;
+  flex-direction: column;
+  font-size: calc(12px * var(--text));
+}
+
+.fold-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 22px;
+  color: var(--dim);
+}
+
+.fold-head:hover:enabled .fold-name,
+.fold-head[aria-expanded="true"] .fold-name {
+  color: var(--ink);
+}
+
+.fold-head:disabled {
+  cursor: default;
+}
+
+.fold-arrow {
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.fold-head[aria-expanded="true"] .fold-arrow {
+  transform: rotate(90deg);
+}
+
+.fold-head:disabled .fold-arrow {
+  visibility: hidden;
+}
+
+.fold-name {
+  flex-shrink: 0;
+}
+
+.fold-title,
+.fold-hint {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fold-title {
+  color: var(--ink);
+}
+
+.fold-count,
+.fold-status {
+  flex-shrink: 0;
+}
+
+.fold-count [data-state="ok"] {
+  color: var(--ok);
+}
+
+.fold-count [data-state="failed"],
+.fold[data-state="failed"] .fold-status {
+  color: var(--failed);
+}
+
+.fold[data-state="running"] .fold-status {
+  color: var(--working);
+}
+
+.fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0 4px 17px;
+}
+
+.fold-words {
+  color: var(--dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fold-open {
+  align-self: flex-start;
+}
+
+/* Code, and what a command printed: set apart by its ground, with what it is and Copy above it. */
+.code {
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  font-family: var(--mono);
+  font-size: calc(13px * var(--text));
+  line-height: 1.55;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 4px 0 12px;
+  color: var(--dim);
+  font-size: calc(12px * var(--text));
+}
+
+.code .code-copy,
+.code .code-more {
+  height: 24px;
+}
+
+.code-more {
+  align-self: flex-start;
+  margin: 0 4px;
+}
+
+.code pre {
+  max-height: 420px;
+  padding: 2px 12px 12px;
+  border: 0;
+  overflow: auto;
+  font: inherit;
+  white-space: pre;
+}
+
+/* What was printed wraps: it is read, not run. Only all of a long one scrolls inside itself. */
+.fold .code pre {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fold .code[data-long] pre {
+  max-height: 420px;
+}
+
+.code[data-tone="old"] pre {
+  color: var(--dim);
+  text-decoration: line-through;
+}
+
+.syn-keyword {
+  color: var(--syn-keyword);
+}
+
+.syn-string {
+  color: var(--syn-string);
+}
+
+.syn-number {
+  color: var(--syn-number);
+}
+
+.syn-type {
+  color: var(--syn-type);
+}
+
+.syn-function {
+  color: var(--syn-function);
+}
+
+.syn-comment {
+  color: var(--dim);
+  font-style: italic;
+}
+
+.entry-notice[data-tone="failed"] {
+  color: var(--failed);
+}
+
+.entry-notice[data-tone="warning"] {
+  color: var(--working);
+}
+
+.entry-notice[data-tone="info"] {
+  color: var(--dim);
+}
+
+.markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+/* HTML from somewhere else can have words with no paragraph around them: they stay in one line. */
+.markdown.html {
+  display: block;
+}
+
+.markdown.html > * + * {
+  margin-top: 10px;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  font-size: calc(16px * var(--text));
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 22px;
+}
+
+.picture-link {
+  align-self: flex-start;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+
+.picture-link:hover {
+  color: var(--ink);
+}
+
+.markdown code {
+  font-family: var(--mono);
+  font-size: calc(13px * var(--text));
+}
+
+.markdown pre code {
+  font-size: inherit;
+}
+
+/* Code in a line is in ink, like the words: only its letters say it is code. */
+.markdown :not(pre) > code {
+  color: var(--ink);
+}
+
+/* A file it names, to open. */
+.markdown .file-ref {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+}
+
+.markdown .file-ref:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Where the agent works, under the box: the folder, and at the other end its branch. */
+.chat-under {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 2px 0 0;
+  font-family: var(--mono);
+  font-size: calc(11.5px * var(--text));
+  color: var(--dim);
+}
+
+.chat-under > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-branch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.chat-branch svg {
+  flex-shrink: 0;
+}
+
+.markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Pictures you put with what you wrote: small, and whole on a click. */
+.entry-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.entry-picture {
+  padding: 0;
+  border: 1px solid var(--line);
+  background: none;
+  cursor: zoom-in;
+}
+
+.entry-picture img {
+  display: block;
+  max-width: 240px;
+  max-height: 160px;
+  object-fit: contain;
+}
+
+.entry-picture[data-whole] {
+  cursor: zoom-out;
+}
+
+.entry-picture[data-whole] img {
+  max-width: 100%;
+  max-height: none;
+}
+
+/* The pictures waiting to go with what you write, and where a dropped one lands. */
+.composer-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.composer-picture {
+  position: relative;
+  border: 1px solid var(--line);
+}
+
+.composer-picture img {
+  display: block;
+  height: 64px;
+  max-width: 160px;
+  object-fit: cover;
+}
+
+.composer-picture-drop {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+  line-height: 1;
+}
+
+.composer[data-over] {
+  outline: 1px dashed var(--accent);
+  outline-offset: 4px;
+}
+
+.composer-attach {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  color: var(--dim);
+}
+
+.composer-attach:hover {
+  color: var(--ink);
+}
+
+/* Where you write: no box, a line above it. */
+.chat-foot {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 20px 10px;
+  border-top: 1px solid var(--line);
+}
+
+.chat-foot > .note-failed,
+.chat-foot > .ask {
+  margin-top: 12px;
+  margin-bottom: 12px;
+}
+
+.composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* What can be picked as you write: above the box, as wide as it. */
+.suggest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 -6px 20px color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.suggest-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 12px;
+  text-align: left;
+}
+
+.suggest-row[aria-selected="true"] {
+  background: var(--hover);
+}
+
+.suggest-label {
+  flex-shrink: 0;
+  font-family: var(--mono);
+}
+
+.suggest-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The box you write in, over its own words drawn again: the box's are clear, so a file or
+   command it names shows as a chip from behind. Both wrap and scroll alike. */
+.composer-field {
+  position: relative;
+  display: flex;
+}
+
+.composer-text,
+.composer-mirror {
+  margin: 0;
+  border: 0;
+  font-family: var(--display);
+  font-size: calc(15px * var(--text));
+  line-height: 1.5;
+  letter-spacing: normal;
+  padding: 12px 0 4px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  scrollbar-gutter: stable;
+}
+
+.composer-text {
+  position: relative;
+  flex: 1;
+  resize: none;
+  background: none;
+  outline: 0;
+  color: transparent;
+  caret-color: var(--ink);
+}
+
+.composer-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--ink);
+}
+
+.composer-chip {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--ink));
+}
+
+.composer-text::placeholder {
+  color: var(--dim);
+}
+
+.composer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-left: -8px;
+  padding: 0 0 8px;
+}
+
+/* What the agent is told you are on. */
+.chat-on {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  font-size: calc(12px * var(--text));
+  color: var(--dim);
+}
+
+.chat-on-what {
+  color: var(--agent);
+}
+
+.chat-on-drop {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  text-align: center;
+}
+
+/* Which agent a new conversation starts with, flipped with a click. */
+.composer-agent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+  color: var(--agent);
+  font: inherit;
+  font-size: calc(12px * var(--text));
+  cursor: pointer;
+}
+
+.composer-agent svg {
+  color: var(--dim);
+}
+
+.composer-agent:hover {
+  background: var(--hover);
+}
+
+.composer-agent:hover svg {
+  color: var(--ink);
+}
+
+.hidden-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--asking);
+}
+
+.ask-label {
+  color: var(--asking);
+  font-size: calc(12px * var(--text));
+}
+
+.ask-message {
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.ask-input {
+  height: 32px;
+  padding: 0 10px;
+  background: none;
+  border: 1px solid var(--line);
+  outline: 0;
+  color: var(--ink);
+  font: inherit;
+}
+
+.ask-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Home's ask line: one line under an ink rule, as on maxjay.dev */
+
+.ask-line {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ask-line-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.ask-line-box label {
+  font-family: var(--display);
+  font-size: calc(32px * var(--text));
+  font-weight: 500;
+  line-height: 1;
+  color: var(--dim);
+}
+
+.ask-line-box input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(16px * var(--text));
+}
+
+/* Settings */
+
+.setting-row {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+  column-gap: 14px;
+  height: 52px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* A folder's path in Settings, written where it is shown. */
+.setting-folder {
+  font-size: calc(13px * var(--text));
+}
+
+.top-settings {
+  width: 44px;
+  margin: 0 -14px 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim);
+}
+
+.top-settings:hover,
+.top-settings[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+/* Home's pull requests */
+
+.pull-open {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pulls-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.pulls-run {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pulls-command {
+  font: inherit;
+  color: var(--dim);
+  padding-right: 6px;
+}
+
+.button-primary:disabled {
+  background: none;
+  border-color: var(--line);
+  color: var(--dim);
+}
+
+/* Before a pull request, and the form for a new one */
+
+.pull-link {
+  display: flex;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.pull-link .ask-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.field label {
+  color: var(--dim);
+  font-size: calc(12px * var(--text));
+}
+
+/* The model and effort where you write */
+
+/* As wide as what is picked, not as its longest choice. */
+.pick {
+  appearance: none;
+  field-sizing: content;
+  max-width: 24ch;
+  height: 28px;
+  padding: 0 6px;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: var(--dim);
+  font: inherit;
+  font-size: calc(12px * var(--text));
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.pick:hover:enabled,
+.pick:focus-visible {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.pick:disabled {
+  cursor: default;
+}
+
+.pick option {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+/* Shared words: a mark with nothing to say, and a quiet button */
+
+.mark[data-state="none"] {
+  color: var(--dim);
+}
+
+.quiet {
+  height: 28px;
+  padding: 0 8px;
+  color: var(--dim);
+  font-size: calc(12px * var(--text));
+  white-space: nowrap;
+}
+
+.quiet:hover:enabled {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+/* A switch that is on. */
+.quiet[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.quiet:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* A field is a line to write on, not a box. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 28px;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  outline: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(12px * var(--text));
+}
+
+.field:focus {
+  border-bottom-color: var(--dim);
+}
+
+.dot[data-state="ok"] {
+  background: var(--ok);
+}
+
+.dot[data-state="failed"] {
+  background: var(--failed);
+}
+
+.dot[data-state="none"] {
+  background: var(--dim);
+}
+
+/* Tickets, on Home */
+
+.tickets-find {
+  width: 220px;
+  margin: 0;
+}
+
+/* Where a new ticket's title is written: a row of the table, with the words where the names are. */
+.ticket-new {
+  height: 44px;
+  padding-left: 76px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ticket-new:hover {
+  background: none;
+}
+
+.ticket-new-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  font: inherit;
+}
+
+.ticket-new-input::placeholder {
+  color: var(--dim);
+}
+
+.ticket-teams {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+/* The dialog that chooses whose pull requests to review show, and in which repos. */
+.filter {
+  width: min(760px, 100% - 48px);
+  max-height: 70vh;
+}
+
+.filter .palette-row {
+  gap: 14px;
+}
+
+.filter-head {
+  padding: 12px 16px 4px;
+  font-size: calc(12px * var(--text));
+}
+
+.filter-kind {
+  width: 52px;
+  flex-shrink: 0;
+  font-size: calc(12px * var(--text));
+}
+
+.filter .palette-title {
+  flex-shrink: 0;
+  max-width: 55%;
+}
+
+/* What a click on the line does. */
+.filter-word {
+  flex-shrink: 0;
+  font-size: calc(12px * var(--text));
+  color: var(--dim);
+}
+
+.palette-row[aria-current="true"] .filter-word {
+  color: var(--ink);
+}
+
+.filter .folder-foot .quiet[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.pulls-why {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* Settings: the theme is picked by its word. The one in ink is the one that is on. */
+.setting-theme {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -8px;
+  padding: 6px 0;
+}
+
+/* xterm paints its own ground black under the screen. It takes the paper's colour, in either theme. */
+.terminal .xterm-viewport {
+  /* biome-ignore lint/complexity/noImportantStyles: xterm sets its own ground in a style of higher weight */
+  background-color: var(--paper) !important;
+}
+
+/* The Log tab: wbd's log file, a line for each thing it did, as the file has it. The line is as
+   wide as the window, because what was asked and why it failed are long. */
+
+.log {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.log-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.log-find {
+  width: 260px;
+  margin-right: 12px;
+}
+
+/* Where the file is, to read it somewhere else. */
+.log-file {
+  margin-right: 8px;
+  font-size: calc(12px * var(--text));
+  user-select: text;
+}
+
+.log-note {
+  padding: 10px 20px;
+}
+
+.log-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0 20px;
+  user-select: text;
+}
+
+/* A line as it is in the file. Where it wraps, and where it carries on, it stands in from its time. */
+.log-row {
+  padding: 2px 20px 2px calc(20px + 14ch);
+  text-indent: -14ch;
+  font-size: calc(12px * var(--text));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-row:hover {
+  background: var(--hover);
+}
+
+.log-row[data-state="failed"] .log-outcome {
+  color: var(--failed);
+}
+
+.log-row[data-state="running"] .log-outcome {
+  color: var(--working);
+}
+
+/* A pull request whose repo has no clone here: what the agent can read, and the way to more. */
+.chat-quick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* On or off: a knob that slides, and the word for where it is. */
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.switch-knob {
+  position: relative;
+  width: 30px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--faint);
+  transition: background 0.15s;
+}
+
+.switch-knob::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--paper);
+  transition: transform 0.15s;
+}
+
+.switch[aria-checked="true"] .switch-knob {
+  background: var(--ok);
+}
+
+.switch[aria-checked="true"] .switch-knob::after {
+  transform: translateX(14px);
+}

@@ -1,0 +1,1091 @@
+//! Reviewing a pull request: what is done to it, and the agent's folder for it. All of it
+//! goes through dova. The pull request itself is kept up to date by dova's live view, in
+//! `live`. What is read here is read when it is asked for, and nothing of it is kept but
+//! where a pull request is.
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use protocol::{
+    ChangedFile, CheckRun, DiffKind, DiffLine, FileChange, Place, PullTo, Review, Step,
+};
+use serde_json::{Value, json};
+
+use crate::dova::Dova;
+use crate::error::Error;
+use crate::git::run;
+use crate::places::Found;
+use crate::{files, git, pulls};
+
+/// Asked of dova for one file, this many lines around each change is all of the file.
+const WHOLE_FILE: u64 = 1_000_000;
+/// A file that changes more lines than this comes without them: it would be most of the
+/// answer. Asking for the whole file gets them. dova has the same rule for a whole diff.
+const LARGE: usize = 10_000;
+/// No more of a step's log than its last lines.
+const LOG_LINES: usize = 5_000;
+/// What the agent is told is no longer than this: it is one argument on its command line.
+const BRIEF: usize = 60_000;
+/// How the name of a pull request's folder ends when it is not a checkout: no clone of the
+/// repo was here to make one from.
+const PLAIN: &str = "-quick";
+/// git gets this long to fetch a pull request's commits.
+const FETCH: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub struct Reviews {
+    /// Who you are to each organization, by its place.
+    me: Mutex<HashMap<String, String>>,
+    /// The organization each folder that was asked from is cloned from, as its place.
+    orgs: Mutex<HashMap<String, String>>,
+    /// What Azure DevOps said each pull request is in, by the place asked from and number.
+    known: Mutex<HashMap<(String, u64), Known>>,
+    /// The project of each pipeline run that was listed, by the run's id.
+    runs: Mutex<HashMap<u64, String>>,
+    /// The checkouts that were kept at the last sweep though their pull request ended.
+    left: Mutex<Vec<String>>,
+}
+
+/// Where a pull request is, asked once. A pull request is found by its number in its
+/// organization, so the place it is asked from can be a clone of any repo there, or the
+/// organization alone. Everything after that names its own project and repo.
+#[derive(Clone)]
+struct Known {
+    /// Its place in Azure DevOps' REST paths.
+    at: String,
+    /// Its project's id: the paths of its builds and policies start with it.
+    project_id: String,
+    project: String,
+    repo: String,
+    /// Its address on the web. dova reads the organization, project and repo from it, so
+    /// dova is given this and not the bare number.
+    link: Option<String>,
+    /// Where its repo is cloned from, over https and over ssh.
+    https: Option<String>,
+    ssh: Option<String>,
+    /// The branch it merges from, as a ref. It is the same for as long as the pull request is.
+    source: String,
+}
+
+impl Known {
+    /// What dova is given to name the pull request.
+    fn link(&self, pr: u64) -> String {
+        self.link.clone().unwrap_or_else(|| pr.to_string())
+    }
+}
+
+/// The folders a pull request's checkout has to do with.
+pub struct Folders<'a> {
+    /// The workbench's own folder: checkouts are in `pulls` there.
+    pub own: &'a Path,
+    /// Where checkouts were made before: `reviews` in wbd's data.
+    pub data: &'a Path,
+    /// The clones in your repos folder.
+    pub found: &'a [Found],
+}
+
+/// A pull request's checkout, as the list of them in the workbench's own folder has it.
+#[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+struct Checkout {
+    folder: String,
+    /// The clone it was made from, and is a worktree of.
+    clone: String,
+    pr: u64,
+}
+
+/// The checkouts on the list in `own`.
+fn checkouts(own: &Path) -> Vec<Checkout> {
+    files::read_json(&own.join("pulls.json"))
+}
+
+fn keep_checkouts(own: &Path, list: &[Checkout]) {
+    let text = serde_json::to_string_pretty(list).expect("checkouts serialize");
+    if std::fs::create_dir_all(own).is_ok() {
+        let _ = files::write_whole(&own.join("pulls.json"), &text, None);
+    }
+}
+
+impl Reviews {
+    pub async fn vote(&self, dova: &Dova, dir: &str, pr: u64, vote: i8) -> Result<(), Error> {
+        let (at, me) = (self.at(dova, dir, pr).await?, self.me(dova, dir).await?);
+        let path = format!("{at}/reviewers/{me}?api-version=7.1");
+        send(dova, dir, "PUT", path, &json!({ "vote": vote })).await
+    }
+
+    /// Completes, abandons or reopens a pull request, or moves it in or out of draft.
+    pub async fn set(&self, dova: &Dova, dir: &str, pr: u64, to: PullTo) -> Result<(), Error> {
+        let at = format!("{}?api-version=7.1", self.at(dova, dir, pr).await?);
+        let how = json!({ "mergeStrategy": "squash", "deleteSourceBranch": true, "transitionWorkItems": true });
+        let body = match to {
+            PullTo::Complete => {
+                // Azure DevOps completes it only if told which commit you last saw.
+                let raw = get(dova, dir, at.clone()).await?;
+                json!({
+                    "status": "completed",
+                    "lastMergeSourceCommit": { "commitId": raw["lastMergeSourceCommit"]["commitId"] },
+                    "completionOptions": how,
+                })
+            }
+            PullTo::AutoComplete => {
+                json!({ "autoCompleteSetBy": { "id": self.me(dova, dir).await? }, "completionOptions": how })
+            }
+            PullTo::CancelAutoComplete => {
+                json!({ "autoCompleteSetBy": { "id": "00000000-0000-0000-0000-000000000000" } })
+            }
+            PullTo::Draft => json!({ "isDraft": true }),
+            PullTo::Ready => json!({ "isDraft": false }),
+            PullTo::Abandon => json!({ "status": "abandoned" }),
+            PullTo::Reactivate => json!({ "status": "active" }),
+        };
+        send(dova, dir, "PATCH", at, &body).await
+    }
+
+    /// The pipeline runs on a pull request's branch and on its merge, the newest first.
+    pub async fn checks(&self, dova: &Dova, dir: &str, pr: u64) -> Result<Vec<CheckRun>, Error> {
+        let known = self.known(dova, dir, pr).await?;
+        let branches = [known.source.clone(), format!("refs/pull/{pr}/merge")];
+        let mut runs: Vec<CheckRun> = Vec::new();
+        for branch in branches {
+            let path = format!(
+                "/{}/_apis/build/builds?branchName={}&$top=10&queryOrder=queueTimeDescending&api-version=7.1",
+                known.project_id,
+                encoded(&branch)
+            );
+            let listed = get(dova, dir, path).await?;
+            runs.extend(listed["value"].as_array().into_iter().flatten().map(check));
+        }
+        runs.sort_by_key(|run| std::cmp::Reverse(run.id));
+        // A run is asked about later by its id alone, and its path starts with its project.
+        let mut projects = self.runs.lock().expect("not poisoned");
+        for run in &runs {
+            projects.insert(run.id, known.project_id.clone());
+        }
+        drop(projects);
+        Ok(runs)
+    }
+
+    /// A pull request's project and repo, by their names.
+    async fn named(&self, dova: &Dova, dir: &str, pr: u64) -> Result<(String, String), Error> {
+        let known = self.known(dova, dir, pr).await?;
+        Ok((known.project, known.repo))
+    }
+
+    /// What dova is given to name a pull request: its address, which says where it is. Its
+    /// bare number when the address is not known, which works from a clone in its organization.
+    pub async fn handle(&self, dova: &Dova, dir: &str, pr: u64) -> String {
+        match self.known(dova, dir, pr).await {
+            Ok(known) => known.link(pr),
+            Err(_) => pr.to_string(),
+        }
+    }
+
+    /// The start of a pipeline run's REST path: its project, where a listing said it.
+    fn run_at(&self, run: u64) -> String {
+        match self.runs.lock().expect("not poisoned").get(&run) {
+            Some(project) => format!("/{project}/_apis/build/builds/{run}"),
+            None => format!("_apis/build/builds/{run}"),
+        }
+    }
+
+    /// A run's jobs, each followed by its steps, and what the pipeline said
+    /// went wrong outside any of them.
+    pub async fn steps(
+        &self,
+        dova: &Dova,
+        dir: &str,
+        run: u64,
+    ) -> Result<(Vec<Step>, Vec<String>), Error> {
+        let path = format!("{}/timeline?api-version=7.1", self.run_at(run));
+        Ok(read_timeline(&get(dova, dir, path).await?))
+    }
+
+    /// What one step of a run printed: the end of it, without each line's time.
+    pub async fn step_log(
+        &self,
+        dova: &Dova,
+        dir: &str,
+        run: u64,
+        log: u64,
+    ) -> Result<String, Error> {
+        let path = format!("{}/logs/{log}?api-version=7.1", self.run_at(run));
+        let printed = get(dova, dir, path).await?;
+        let lines: Vec<&str> = printed["value"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(untimed)
+            .collect();
+        Ok(lines[lines.len().saturating_sub(LOG_LINES)..].join("\n"))
+    }
+
+    /// Runs a run's failed jobs again.
+    pub async fn rerun(&self, dova: &Dova, dir: &str, run: u64) -> Result<(), Error> {
+        let path = format!("{}?retry=true&api-version=7.1", self.run_at(run));
+        send(dova, dir, "PATCH", path, &json!({})).await
+    }
+
+    /// Where the agent's folder for a pull request is, or will be made, and whether it is a
+    /// checkout: whether a clone of the repo is here to make one from. Asking makes nothing.
+    pub async fn place(
+        &self,
+        dova: &Dova,
+        at: &Folders<'_>,
+        dir: &str,
+        pr: u64,
+    ) -> Result<(PathBuf, bool), Error> {
+        let (project, repo) = self.named(dova, dir, pr).await?;
+        let clone = clone_of(dir, &project, &repo, at.found).await;
+        Ok(folder(at, clone.as_deref(), &repo, pr).await)
+    }
+
+    /// Makes the agent's folder for a pull request if it is not there, and gives it with
+    /// what to tell the agent about the pull request.
+    ///
+    /// With a clone of the repo, the folder is a worktree of it at the pull request's last
+    /// commit, so the agent has all the code. The clone is the folder asked from when it is
+    /// that repo's, or else the repo's clone in your repos folder. Without one, `clone_it`
+    /// clones the repo into `repos` first. Otherwise the folder holds nothing, and the agent
+    /// reads what the pull request changes through dova.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn session(
+        &self,
+        dova: &Dova,
+        at: &Folders<'_>,
+        repos: &Path,
+        dir: &str,
+        pr: u64,
+        review: &Review,
+        clone_it: bool,
+    ) -> Result<(String, String), Error> {
+        let known = self.known(dova, dir, pr).await?;
+        let mut clone = clone_of(dir, &known.project, &known.repo, at.found).await;
+        if clone.is_none() && clone_it {
+            clone = Some(clone_into(repos, &known, at.found).await?);
+        }
+        let (own, _) = folder(at, clone.as_deref(), &known.repo, pr).await;
+        let made = match &clone {
+            Some(clone) => {
+                checkout(clone, &own, &review.pr.source_branch, &review.head).await?;
+                clone.display().to_string()
+            }
+            None => {
+                std::fs::create_dir_all(&own).map_err(|err| Error::io(&own, err))?;
+                // Where it is asked about later, to remove it when the pull request ends.
+                dir.to_string()
+            }
+        };
+        let made = Checkout {
+            folder: own.display().to_string(),
+            clone: made,
+            pr,
+        };
+        let mut list = checkouts(at.own);
+        if !list.contains(&made) {
+            list.retain(|known| known.folder != made.folder);
+            list.push(made);
+            keep_checkouts(at.own, &list);
+        }
+        let runs = self.checks(dova, dir, pr).await.unwrap_or_default();
+        let link = clone.is_none().then(|| known.link(pr));
+        Ok((
+            own.display().to_string(),
+            brief(review, &runs, link.as_deref()),
+        ))
+    }
+
+    /// Removes the checkouts whose pull request was completed or abandoned. One that holds
+    /// work that was not committed, or commits that are not in the pull request, is kept.
+    pub async fn sweep(&self, dova: &Dova, own: &Path, data: &Path) {
+        let mut list = checkouts(own);
+        let listed = list.clone();
+        // The ones made before there was a list are put on it.
+        for folder in std::fs::read_dir(data.join("reviews"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let folder = folder.path();
+            let known = list.iter().any(|one| Path::new(&one.folder) == folder);
+            if known || !folder.join(".git").is_file() {
+                continue;
+            }
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            let pr = name.rsplit('-').next().and_then(|n| n.parse().ok());
+            let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+            let clone = run(&folder, &common, None).await.ok().and_then(|out| {
+                let git = PathBuf::from(String::from_utf8_lossy(&out).trim());
+                git.parent().map(|clone| clone.display().to_string())
+            });
+            if let (Some(pr), Some(clone)) = (pr, clone) {
+                list.push(Checkout {
+                    folder: folder.display().to_string(),
+                    clone,
+                    pr,
+                });
+            }
+        }
+
+        let mut left = Vec::new();
+        for one in list.clone() {
+            let (folder, clone) = (Path::new(&one.folder), Path::new(&one.clone));
+            let forget = |list: &mut Vec<Checkout>| list.retain(|known| *known != one);
+            // A folder made without a clone holds nothing of the repo: only what the agent left.
+            let plain = one.folder.ends_with(PLAIN);
+            if plain && !folder.is_dir() {
+                forget(&mut list);
+                continue;
+            }
+            // One that was deleted by hand is taken off git's list and off this one.
+            if !plain && !folder.join(".git").exists() {
+                let _ = run(clone, &["worktree", "prune"], None).await;
+                forget(&mut list);
+                continue;
+            }
+            let path = format!("/_apis/git/pullrequests/{}?api-version=7.1", one.pr);
+            // Not being able to ask is no reason to remove anything.
+            let Ok(raw) = dova.call("api", &one.clone, json!({ "path": path })).await else {
+                continue;
+            };
+            if !matches!(raw["status"].as_str(), Some("completed" | "abandoned")) {
+                continue;
+            }
+            if plain {
+                // Only a folder the workbench made itself, in its own place, is deleted.
+                if folder.starts_with(own.join("pulls")) && std::fs::remove_dir_all(folder).is_ok()
+                {
+                    forget(&mut list);
+                }
+                continue;
+            }
+            let last = text(&raw["lastMergeSourceCommit"]["commitId"]);
+            let clean = run(folder, &["status", "--porcelain"], None)
+                .await
+                .is_ok_and(|changes| changes.is_empty());
+            // Every commit in it was in the pull request, or is on some branch of the remote.
+            let in_pull = ["merge-base", "--is-ancestor", "HEAD", &last];
+            let pushed = run(folder, &in_pull, None).await.is_ok()
+                || run(folder, &["branch", "-r", "--contains", "HEAD"], None)
+                    .await
+                    .is_ok_and(|branches| !branches.is_empty());
+            let remove = ["worktree", "remove", &one.folder];
+            if clean && pushed && run(clone, &remove, None).await.is_ok() {
+                forget(&mut list);
+            } else {
+                left.push(one.folder.clone());
+            }
+        }
+        if list != listed {
+            keep_checkouts(own, &list);
+        }
+        *self.left.lock().expect("not poisoned") = left;
+    }
+
+    /// Every pull request checkout there is, and the ones the last sweep kept though their
+    /// pull request ended.
+    pub fn kept(&self, own: &Path) -> (Vec<String>, Vec<String>) {
+        let all = checkouts(own).into_iter().map(|one| one.folder).collect();
+        (all, self.left.lock().expect("not poisoned").clone())
+    }
+
+    /// A pull request's description as it was written: with its pictures put in place, it
+    /// could not be written back.
+    pub async fn description(&self, dova: &Dova, dir: &str, pr: u64) -> Result<String, Error> {
+        let path = format!("/_apis/git/pullrequests/{pr}?api-version=7.1");
+        Ok(text(&get(dova, dir, path).await?["description"]))
+    }
+
+    /// What changed in some of a pull request's files: one call to dova for them all.
+    pub async fn files(
+        &self,
+        dova: &Dova,
+        dir: &str,
+        pr: u64,
+        paths: &[String],
+    ) -> Result<Vec<ChangedFile>, Error> {
+        let named: Vec<String> = paths.iter().map(|path| format!("/{path}")).collect();
+        let asked = json!({ "pr": self.handle(dova, dir, pr).await, "files": named });
+        let diff = dova.call("pr.diff", dir, asked).await?;
+        let head = text(&diff["head"]);
+        let files = diff["files"].as_array().into_iter().flatten();
+        Ok(files.map(|file| changed(file, &head, true)).collect())
+    }
+
+    /// Where a pull request is in Azure DevOps' REST paths. A pull request
+    /// is asked for by number in its project, and written to in its repo.
+    async fn at(&self, dova: &Dova, dir: &str, pr: u64) -> Result<String, Error> {
+        Ok(self.known(dova, dir, pr).await?.at)
+    }
+
+    /// Where a pull request is: asked of its organization by number, once.
+    async fn known(&self, dova: &Dova, dir: &str, pr: u64) -> Result<Known, Error> {
+        let key = (dir.to_string(), pr);
+        if let Some(known) = self.known.lock().expect("not poisoned").get(&key) {
+            return Ok(known.clone());
+        }
+        // A path that starts with a slash is asked of the organization, not of a project.
+        let path = format!("/_apis/git/pullrequests/{pr}?api-version=7.1");
+        let raw = get(dova, dir, path).await?;
+        let repo = &raw["repository"];
+        let (Some(id), Some(project_id)) = (repo["id"].as_str(), repo["project"]["id"].as_str())
+        else {
+            return Err(Error::Dova(format!(
+                "Azure DevOps didn't say which repo pull request {pr} is in"
+            )));
+        };
+        let web = repo["webUrl"].as_str();
+        let known = Known {
+            at: format!("/{project_id}/_apis/git/repositories/{id}/pullRequests/{pr}"),
+            project_id: project_id.to_string(),
+            project: text(&repo["project"]["name"]),
+            repo: text(&repo["name"]),
+            link: web.map(|web| format!("{web}/pullrequest/{pr}")),
+            https: repo["remoteUrl"].as_str().map(str::to_string),
+            ssh: repo["sshUrl"].as_str().map(str::to_string),
+            source: text(&raw["sourceRefName"]),
+        };
+        self.known
+            .lock()
+            .expect("not poisoned")
+            .insert(key, known.clone());
+        Ok(known)
+    }
+
+    /// Who you are to the organization `dir` is in. Asked once for each organization.
+    pub async fn me(&self, dova: &Dova, dir: &str) -> Result<String, Error> {
+        let org = self.org(dir).await;
+        if let Some(known) = self.me.lock().expect("not poisoned").get(&org) {
+            return Ok(known.clone());
+        }
+        let path = "/_apis/connectionData?api-version=7.1-preview.1".to_string();
+        let who = get(dova, dir, path).await?;
+        let id = who["authenticatedUser"]["id"]
+            .as_str()
+            .ok_or_else(|| Error::Dova("Azure DevOps didn't say who you are".into()))?
+            .to_string();
+        self.me
+            .lock()
+            .expect("not poisoned")
+            .insert(org, id.clone());
+        Ok(id)
+    }
+
+    /// The organization a place is in, as its own place: `@name`. A folder's is read from
+    /// where it is cloned from, once. The folder itself when that is not Azure DevOps.
+    async fn org(&self, dir: &str) -> String {
+        if dir.starts_with('@') {
+            return dir.to_lowercase();
+        }
+        if let Some(org) = self.orgs.lock().expect("not poisoned").get(dir) {
+            return org.clone();
+        }
+        let remote = git::origin(Path::new(dir)).await;
+        let org = match remote.as_deref().and_then(pulls::azure) {
+            Some((project, _)) => pulls::whole(&project).to_lowercase(),
+            None => dir.to_string(),
+        };
+        self.orgs
+            .lock()
+            .expect("not poisoned")
+            .insert(dir.to_string(), org.clone());
+        org
+    }
+}
+
+/// Where the agent's folder for a pull request is, and whether it is a checkout. With a
+/// clone of the repo it is a checkout, in `pulls` in the workbench's own folder. Without
+/// one it is a folder beside those, named apart, so a checkout can still be made later.
+async fn folder(at: &Folders<'_>, clone: Option<&Path>, repo: &str, pr: u64) -> (PathBuf, bool) {
+    let pulls = at.own.join("pulls");
+    let own = pulls.join(format!("{}-{pr}", slug(repo)));
+    // One made before checkouts were kept in the workbench's own folder is still used:
+    // the conversations in it are tied to where it is.
+    if let Some(clone) = clone {
+        let origin = git::origin(clone).await.unwrap_or_default();
+        let old = at
+            .data
+            .join("reviews")
+            .join(format!("{}-{pr}", slug(&origin)));
+        if old.join(".git").exists() {
+            return (old, true);
+        }
+    }
+    match clone.is_some() || own.join(".git").exists() {
+        true => (own, true),
+        false => (pulls.join(format!("{}-{pr}{PLAIN}", slug(repo))), false),
+    }
+}
+
+/// Clones a pull request's repo into your repos folder, the way your other clones from
+/// Azure Repos were cloned: over ssh if one of them was, or else over https. So git signs in
+/// the way that already works for you.
+async fn clone_into(repos: &Path, known: &Known, found: &[Found]) -> Result<PathBuf, Error> {
+    let target = repos.join(&known.repo);
+    if target.exists() {
+        return Err(Error::Conflict(format!(
+            "{} is there already and is not a clone of the {} repo. Move it, or clone the repo yourself under another name.",
+            target.display(),
+            known.repo
+        )));
+    }
+    let over_ssh = found.iter().any(|clone| {
+        pulls::azure(&clone.remote).is_some()
+            && (clone.remote.starts_with("git@") || clone.remote.starts_with("ssh://"))
+    });
+    let (first, second) = match over_ssh {
+        true => (&known.ssh, &known.https),
+        false => (&known.https, &known.ssh),
+    };
+    let url = first.as_ref().or(second.as_ref()).ok_or_else(|| {
+        Error::Dova(format!(
+            "Azure DevOps didn't say where the {} repo is cloned from",
+            known.repo
+        ))
+    })?;
+    std::fs::create_dir_all(repos).map_err(|err| Error::io(repos, err))?;
+    let to = target.display().to_string();
+    // A large repo takes minutes, so this is not given up on.
+    run(repos, &["clone", "--quiet", url, &to], None)
+        .await
+        .map_err(|why| Error::Io(format!("git couldn't clone {}: {why}", known.repo)))?;
+    Ok(target)
+}
+
+/// The clone a pull request's checkout is made from: the folder asked from when it is that
+/// repo's, or else a clone of the repo found in your repos folder.
+async fn clone_of(dir: &str, project: &str, repo: &str, found: &[Found]) -> Option<PathBuf> {
+    let same = |remote: &str| {
+        pulls::azure(remote).is_some_and(|(of, name)| {
+            name.eq_ignore_ascii_case(repo)
+                && pulls::project_name(&of).eq_ignore_ascii_case(project)
+        })
+    };
+    if git::origin(Path::new(dir))
+        .await
+        .as_deref()
+        .is_some_and(same)
+    {
+        return Some(PathBuf::from(dir));
+    }
+    let clone = found.iter().find(|clone| same(&clone.remote))?;
+    Some(PathBuf::from(&clone.path))
+}
+
+/// One changed file's diff with every line of the file.
+pub async fn diff(dova: &Dova, dir: &str, pr: &str, path: &str) -> Result<Vec<DiffLine>, Error> {
+    let params = json!({ "pr": pr, "files": [format!("/{path}")], "context": WHOLE_FILE });
+    let diff = dova.call("pr.diff", dir, params).await?;
+    let file = diff["files"]
+        .get(0)
+        .ok_or_else(|| Error::NotFound(format!("pull request {pr} doesn't change {path}")))?;
+    Ok(lines(file))
+}
+
+/// Starts a thread: on lines of a file, or on the whole pull request.
+pub async fn comment(
+    dova: &Dova,
+    dir: &str,
+    pr: &str,
+    words: &str,
+    place: Option<Place>,
+) -> Result<(), Error> {
+    let mut params = json!({ "pr": pr, "text": words });
+    if let Some(place) = place {
+        let (Some(from), Some(line)) = (place.from, place.line) else {
+            return Err(Error::NotFound(
+                "a comment on a file needs its lines".into(),
+            ));
+        };
+        params["at"] = json!(match from == line {
+            true => format!("{}:{line}", place.file),
+            false => format!("{}:{from}-{line}", place.file),
+        });
+        params["old"] = json!(place.old);
+    }
+    dova.call("pr.comment", dir, params).await.map(|_| ())
+}
+
+/// Keeps a picture in a file under `data`, so a description can name it. Gives the file's path.
+pub fn keep_picture(data: &Path, name: &str, base64: &str) -> Result<String, Error> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64)
+        .map_err(|err| Error::Io(format!("The picture did not arrive whole: {err}")))?;
+    // Only the ending is kept, and only if it is plain: the name came from outside.
+    let ending = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("png")
+        .to_ascii_lowercase();
+    let folder = data.join("pictures");
+    std::fs::create_dir_all(&folder).map_err(|err| Error::io(&folder, err))?;
+    let stamp = files::now();
+    let path = folder.join(format!("picture-{stamp}.{ending}"));
+    std::fs::write(&path, bytes).map_err(|err| Error::io(&path, err))?;
+    Ok(path.display().to_string())
+}
+
+/// Changes a pull request's title, its description, or both.
+pub async fn edit(
+    dova: &Dova,
+    dir: &str,
+    pr: &str,
+    title: Option<String>,
+    description: Option<String>,
+) -> Result<(), Error> {
+    let mut params = json!({ "idOrUrl": pr });
+    if let Some(title) = title {
+        params["title"] = json!(title);
+    }
+    if let Some(description) = description {
+        params["body"] = json!(description);
+    }
+    dova.call("pr.edit", dir, params).await.map(|_| ())
+}
+
+async fn get(dova: &Dova, dir: &str, path: String) -> Result<Value, Error> {
+    dova.call("api", dir, json!({ "path": path })).await
+}
+
+async fn send(
+    dova: &Dova,
+    dir: &str,
+    method: &str,
+    path: String,
+    body: &Value,
+) -> Result<(), Error> {
+    let params = json!({ "path": path, "method": method, "body": body.to_string() });
+    dova.call("api", dir, params).await.map(|_| ())
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_string()
+}
+
+/// A changed file, from dova's diff. Not `loaded`, it is from the list of names alone.
+fn changed(file: &Value, head: &str, loaded: bool) -> ChangedFile {
+    let mut lines = lines(file);
+    let count = |key: &str| file[key].as_u64().unwrap_or_default() as u32;
+    let mut hasher = DefaultHasher::new();
+    match lines.is_empty() {
+        // Nothing to tell one change from another by: any push counts as one.
+        true => head.hash(&mut hasher),
+        false => lines
+            .iter()
+            .for_each(|line| (line.kind as u8, &line.text).hash(&mut hasher)),
+    }
+    let large = lines.len() > LARGE || file["large"].as_bool() == Some(true);
+    if large {
+        lines.clear();
+    }
+    ChangedFile {
+        path: text(&file["path"]).trim_start_matches('/').to_string(),
+        old_path: file["oldPath"]
+            .as_str()
+            .map(|path| path.trim_start_matches('/').to_string()),
+        change: match file["change"].as_str() {
+            Some("added") => FileChange::Added,
+            Some("deleted") => FileChange::Deleted,
+            Some("renamed") => FileChange::Renamed,
+            _ => FileChange::Edited,
+        },
+        added: count("added"),
+        removed: count("removed"),
+        // A file that was not asked for yet has no mark: what is in it is not known.
+        mark: match loaded {
+            true => format!("{:016x}", hasher.finish()),
+            false => String::new(),
+        },
+        binary: file["binary"].as_bool() == Some(true),
+        large,
+        lines,
+        loaded,
+    }
+}
+
+/// A file's hunks as one list of lines. Where lines are left out between
+/// two hunks, the numbers jump.
+fn lines(file: &Value) -> Vec<DiffLine> {
+    let hunks = file["hunks"].as_array().into_iter().flatten();
+    hunks
+        .flat_map(|hunk| hunk["lines"].as_array().into_iter().flatten())
+        .map(|line| DiffLine {
+            kind: match line["kind"].as_str() {
+                Some("added") => DiffKind::Added,
+                Some("removed") => DiffKind::Removed,
+                _ => DiffKind::Context,
+            },
+            old: line["old"].as_u64().map(|n| n as u32),
+            new: line["new"].as_u64().map(|n| n as u32),
+            text: text(&line["text"]),
+        })
+        .collect()
+}
+
+fn check(run: &Value) -> CheckRun {
+    let time = |key: &str| run[key].as_str().map(str::to_string);
+    CheckRun {
+        id: run["id"].as_u64().unwrap_or_default(),
+        name: text(&run["definition"]["name"]),
+        number: text(&run["buildNumber"]),
+        status: text(&run["status"]),
+        result: time("result"),
+        commit: text(&run["sourceVersion"]),
+        queued_at: time("queueTime"),
+        started_at: time("startTime"),
+        finished_at: time("finishTime"),
+        url: text(&run["_links"]["web"]["href"]),
+    }
+}
+
+/// A run's timeline as jobs, each followed by its steps in the order they ran.
+fn read_timeline(timeline: &Value) -> (Vec<Step>, Vec<String>) {
+    let records: Vec<&Value> = timeline["records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
+    let errors = |record: &Value| -> Vec<String> {
+        record["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|issue| issue["type"].as_str() == Some("error"))
+            .filter_map(|issue| issue["message"].as_str().map(str::to_string))
+            .collect()
+    };
+    let step = |record: &Value, job: bool| Step {
+        name: text(&record["name"]),
+        job,
+        state: text(&record["state"]),
+        result: record["result"].as_str().map(str::to_string),
+        started_at: record["startTime"].as_str().map(str::to_string),
+        finished_at: record["finishTime"].as_str().map(str::to_string),
+        log: record["log"]["id"].as_u64(),
+        errors: errors(record),
+    };
+    let of = |kind: &'static str| {
+        let mut found: Vec<&Value> = records
+            .iter()
+            .copied()
+            .filter(|record| record["type"].as_str() == Some(kind))
+            .collect();
+        found.sort_by_key(|record| record["order"].as_u64().unwrap_or(u64::MAX));
+        found
+    };
+
+    let mut steps = Vec::new();
+    for job in of("Job") {
+        steps.push(step(job, true));
+        let mine = of("Task")
+            .into_iter()
+            .filter(|task| task["parentId"] == job["id"]);
+        steps.extend(mine.map(|task| step(task, false)));
+    }
+    // What stopped the run before a job could start is said on a stage or a phase.
+    let outside = records
+        .iter()
+        .filter(|record| !matches!(record["type"].as_str(), Some("Job" | "Task")))
+        .flat_map(|record| errors(record))
+        .collect();
+    (steps, outside)
+}
+
+/// A line of log without the time Azure Pipelines puts in front of it.
+fn untimed(line: &str) -> &str {
+    let stamped = line.len() > 29 && line.as_bytes()[10] == b'T' && line.as_bytes()[28] == b' ';
+    if stamped { &line[29..] } else { line }
+}
+
+/// A value as it goes in a URL's query.
+fn encoded(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' => {
+                (byte as char).to_string()
+            }
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+/// A folder's name made from a repo's address.
+fn slug(origin: &str) -> String {
+    let named: String = origin
+        .trim()
+        .split("://")
+        .last()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    named.trim_matches('-').to_string()
+}
+
+/// Puts a pull request's last commit in a folder of its own, beside the
+/// repo's folder and not in place of it. A folder that has changes of its
+/// own, the agent's or yours, is left as it is.
+async fn checkout(repo: &Path, own: &Path, branch: &str, head: &str) -> Result<(), Error> {
+    let named = head.len() >= 7 && head.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !named {
+        return Err(Error::Dova(
+            "dova didn't say which commit the pull request ends at".into(),
+        ));
+    }
+    // The repo's folder is given the commit first, if it doesn't have it.
+    let commit = format!("{head}^{{commit}}");
+    if run(repo, &["cat-file", "-e", &commit], None).await.is_err() {
+        let from = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+        let fetch = ["fetch", "--quiet", "--no-tags", "origin", &from];
+        run(repo, &fetch, Some(FETCH)).await.map_err(|why| {
+            Error::Io(format!(
+                "git couldn't fetch the pull request's branch: {why}"
+            ))
+        })?;
+    }
+    let there = own.display().to_string();
+    if !own.join(".git").exists() {
+        if let Some(parent) = own.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| Error::io(parent, err))?;
+        }
+        // A checkout that was deleted by hand is still on git's list until pruned.
+        let _ = run(repo, &["worktree", "prune"], None).await;
+        let add = ["worktree", "add", "--quiet", "--detach", &there, head];
+        return run(repo, &add, None).await.map(|_| ()).map_err(|why| {
+            Error::Io(format!(
+                "couldn't check the pull request out to {there}: {why}"
+            ))
+        });
+    }
+    let changes = run(own, &["status", "--porcelain"], None).await;
+    if changes.is_ok_and(|changes| changes.is_empty()) {
+        let _ = run(own, &["checkout", "--quiet", "--detach", head], None).await;
+    }
+    Ok(())
+}
+
+/// What the agent is told about a pull request before anything you write. With `link`, the
+/// pull request's address, the agent has no checkout and is told to read through dova.
+fn brief(review: &Review, runs: &[CheckRun], link: Option<&str>) -> String {
+    let pr = &review.pr;
+    let short = |commit: &str| commit.get(..9).unwrap_or(commit).to_string();
+    let clip = |words: &str, most: usize| match words.char_indices().nth(most) {
+        Some((cut, _)) => format!("{} […]", &words[..cut]),
+        None => words.to_string(),
+    };
+    let code = match link {
+        Some(link) => format!(
+            "The repository is not cloned on this machine, so this folder holds no code. \
+             Read the code through dova, which is installed, and name the pull request by its address. \
+             `dova pr diff {link}` shows what changed. \
+             `dova pr diff {link} --files <path>...` gives those files whole, before and after, as JSON. \
+             `dova pr view {link}` and `dova pr thread {link} <thread>` read the pull request as it is now. \
+             You cannot read a file the pull request does not change. When an answer needs one, say so: \
+             the person can clone the repository from the Workbench for a thorough review.\n"
+        ),
+        None => format!(
+            "This folder is a separate checkout of the pull request's branch, at {head}, not on any branch. \
+             The whole change is `git diff {base} {head}`. \
+             To push a fix to the pull request: commit here, then `git push origin HEAD:refs/heads/{source}`.\n\
+             dova is installed. `dova pr view {id}`, `dova pr diff {id}` and `dova pr thread {id} <thread>` read the pull request as it is now, \
+             and `dova pipeline log <run>` reads why a run failed.\n",
+            id = pr.id,
+            source = pr.source_branch,
+            head = short(&review.head),
+            base = short(&review.base),
+        ),
+    };
+    let mut out = format!(
+        "You are helping someone review pull request #{id} \"{title}\" in the {repo} repository on Azure DevOps.\n\
+         Opened by {author}. It merges {source} into {target}. It is {state}.\n\n\
+         {code}\
+         Do not post comments, vote, or push unless you are asked to: the person posts from the Workbench.\n\
+         When you are asked about lines of a file, answer about those lines. \
+         When you are asked to draft a comment or a reply, answer with only the text to post.\n\
+         A message may start with an `<about>` block. It says what the person is looking at as they ask: \
+         lines of a file, a review thread, or a pipeline run. It is not part of what they wrote.\n",
+        id = pr.id,
+        title = pr.title,
+        repo = pr.repo,
+        author = review.author,
+        source = pr.source_branch,
+        target = pr.target_branch,
+        state = if pr.is_draft {
+            "a draft"
+        } else {
+            pr.status.as_str()
+        },
+    );
+    if !review.description.trim().is_empty() {
+        out += &format!("\n## Description\n{}\n", clip(&review.description, 4_000));
+    }
+    if !review.work_items.is_empty() {
+        out += "\n## Work items\n";
+        for item in &review.work_items {
+            let kind = item.kind.as_deref().unwrap_or("Work item");
+            let (title, state) = (
+                item.title.as_deref().unwrap_or(""),
+                item.state.as_deref().unwrap_or(""),
+            );
+            out += &format!("- #{} {kind}: {title} ({state})\n", item.id);
+        }
+    }
+    out += "\n## Changed files\n";
+    for file in &review.files {
+        let how = match file.change {
+            FileChange::Added => "added",
+            FileChange::Edited => "edited",
+            FileChange::Deleted => "deleted",
+            FileChange::Renamed => "renamed",
+        };
+        out += &format!("- {} ({how})\n", file.path);
+    }
+    if !review.threads.is_empty() {
+        out += "\n## Review threads\n";
+        for thread in &review.threads {
+            let state = if thread.unresolved {
+                "open"
+            } else {
+                "resolved"
+            };
+            out += &format!(
+                "- Thread #{} ({state}) {}\n",
+                thread.id,
+                wherabouts(thread.place.as_ref())
+            );
+            for comment in &thread.comments {
+                let author = comment.author.as_deref().unwrap_or("Someone");
+                out += &format!(
+                    "  - {author}: {}\n",
+                    clip(&comment.text, 1_500).replace('\n', " ")
+                );
+            }
+        }
+    }
+    if !runs.is_empty() {
+        out += "\n## Pipeline runs, the newest first\n";
+        for run in runs.iter().take(5) {
+            let result = run.result.as_deref().unwrap_or(&run.status);
+            out += &format!(
+                "- {} {}: {result} (run {}, on {})\n",
+                run.name,
+                run.number,
+                run.id,
+                short(&run.commit)
+            );
+        }
+    }
+    clip(&out, BRIEF)
+}
+
+/// Where a thread is, in words.
+fn wherabouts(place: Option<&Place>) -> String {
+    let Some(place) = place else {
+        return "on the whole pull request".into();
+    };
+    let side = if place.old { " of the old file" } else { "" };
+    match (place.from, place.line) {
+        (Some(from), Some(line)) if from != line => {
+            format!("on {}:{from}-{line}{side}", place.file)
+        }
+        (_, Some(line)) => format!("on {}:{line}{side}", place.file),
+        _ if place.outdated => format!("on {}, on lines a later push removed", place.file),
+        _ => format!("on the file {}", place.file),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_dovas_diff_of_a_file() {
+        let file = json!({
+            "path": "/src/auth.ts", "oldPath": null, "change": "edited", "binary": false, "added": 2, "removed": 1,
+            "hunks": [
+                { "oldStart": 3, "lines": [
+                    { "kind": "context", "old": 3, "new": 3, "text": "same" },
+                    { "kind": "removed", "old": 4, "new": null, "text": "old" },
+                    { "kind": "added", "old": null, "new": 4, "text": "new" },
+                ] },
+                { "oldStart": 40, "lines": [{ "kind": "added", "old": null, "new": 41, "text": "more" }] },
+            ],
+        });
+        let read = changed(&file, "abc", true);
+        assert_eq!(
+            (read.path.as_str(), read.change, read.added, read.removed),
+            ("src/auth.ts", FileChange::Edited, 2, 1)
+        );
+        let seen: Vec<_> = read
+            .lines
+            .iter()
+            .map(|l| (l.kind, l.old, l.new, l.text.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (DiffKind::Context, Some(3), Some(3), "same"),
+                (DiffKind::Removed, Some(4), None, "old"),
+                (DiffKind::Added, None, Some(4), "new"),
+                (DiffKind::Added, None, Some(41), "more"),
+            ]
+        );
+        // The same change has the same mark, and a different one a different mark.
+        assert_eq!(read.mark, changed(&file, "another push", true).mark);
+        let mut other = file.clone();
+        other["hunks"][1]["lines"][0]["text"] = json!("changed again");
+        assert_ne!(read.mark, changed(&other, "abc", true).mark);
+
+        let renamed = json!({ "path": "/docs/to.md", "oldPath": "/docs/from.md", "change": "renamed", "binary": true });
+        let read = changed(&renamed, "abc", true);
+        assert_eq!(
+            (read.old_path.as_deref(), read.change, read.binary),
+            (Some("docs/from.md"), FileChange::Renamed, true)
+        );
+    }
+
+    #[test]
+    fn reads_a_timeline_as_jobs_and_their_steps() {
+        let timeline = json!({ "records": [
+            { "id": "t2", "parentId": "j1", "type": "Task", "name": "npm test", "order": 2, "state": "completed", "result": "failed",
+              "log": { "id": 9 }, "issues": [{ "type": "error", "message": "exit code 1" }, { "type": "warning", "message": "slow" }] },
+            { "id": "j1", "parentId": "p1", "type": "Job", "name": "Test", "order": 1, "state": "completed", "result": "failed" },
+            { "id": "t1", "parentId": "j1", "type": "Task", "name": "Checkout", "order": 1, "state": "completed", "result": "succeeded" },
+            { "id": "p1", "type": "Phase", "name": "Test", "issues": [{ "type": "error", "message": "No agent found" }] },
+        ] });
+        let (steps, errors) = read_timeline(&timeline);
+        let seen: Vec<_> = steps
+            .iter()
+            .map(|s| (s.name.as_str(), s.job, s.log))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Test", true, None),
+                ("Checkout", false, None),
+                ("npm test", false, Some(9))
+            ]
+        );
+        assert_eq!(steps[2].errors, ["exit code 1"]);
+        assert_eq!(errors, ["No agent found"]);
+    }
+
+    #[test]
+    fn small_things() {
+        assert_eq!(
+            untimed("2026-11-19T01:41:14.0109789Z ##[section]Starting: Job"),
+            "##[section]Starting: Job"
+        );
+        assert_eq!(untimed("plain"), "plain");
+        assert_eq!(encoded("refs/heads/fix/a b#1"), "refs/heads/fix/a%20b%231");
+        assert_eq!(
+            slug("https://dev.azure.com/contoso/Shop/_git/web\n"),
+            "dev-azure-com-contoso-Shop--git-web"
+        );
+    }
+}

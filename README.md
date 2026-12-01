@@ -1,319 +1,169 @@
-# Pi Workbench
+# Workbench
 
-[![CI](https://github.com/maxjay/pi-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/maxjay/pi-workbench/actions/workflows/ci.yml)
+A Windows app for working with a coding agent, Pi or [Claude Code](https://www.anthropic.com/claude-code), on code that lives in WSL. Your code, your terminals and the agent all run in WSL. Workbench is the window you use them from.
 
-A native workbench for the [Pi](https://pi.dev) coding agent, built with Rust and [Floem](https://github.com/lapce/floem). Pi sessions are the top level: tab between them, read what each one did, and edit the files it touches without overwrite prompts.
+In it:
 
-**Status:** early prototype.
+- **The scratchpad**: ask the agent something from Home, with no repo needed.
+- **Codespaces**: a folder in WSL with its files, an editor, terminals, and the agent beside them. Start one in a repo and it gets a worktree on a branch of its own.
+- **Pull requests and tickets** from Azure DevOps: yours on Home, and each one in a tab of its own, where you review and work on it with the agent. These come through [dova](https://dova.maxjay.dev).
 
-![Two Pi sessions, one resumed with its history](docs/screenshots/sessions.png)
+It's two programs:
 
-## Features
+- **`workbench.exe`**, the window, on Windows.
+- **`wbd`**, the daemon, in WSL. It does the work: it reads and writes your files, runs the terminals and the agents, and talks to dova. The window connects to it on `127.0.0.1:7140`.
 
-- **Sessions:** every Pi session is a tab in the sessions rail. Sessions resume from Pi's own store with their history, so the Pi command line and the workbench see the same sessions.
-- **Conversation:** replies render as markdown, with Copy beside each one for the original text; tool calls are cards that show each edit line by line while the model writes it; extension questions are answered inline; steer a running session or queue a follow-up.
-- **Changes lens:** everything is read against one baseline you pick in the status bar: where your branch left develop, the start of the session, Pi's last turn, or the last commit. The explorer marks changed files, editors show removed lines as ghost lines in place, and you walk the changes file to file without opening a diff.
-- **Who changed it:** changed lines are coloured by who wrote them: Pi, you, or someone else on the branch. Reformatting is filtered out, and the changed files are grouped by the Pi turn that changed them.
-- **No overwrite prompts:** Pi's edits fold into open files. Unsaved edits are merged; overlapping changes stay in the file between conflict markers.
-- **Editor:** syntax highlighting, open by name (Ctrl+P), search across files (Ctrl+Shift+F), cursor and scroll kept per tab, and an explorer that hides what `.gitignore` ignores.
-- **Panes you arrange:** split any pane right or down as often as you like. Every pane holds tabs of files, Pi sessions and terminals, and tabs drag between panes or onto a pane's edge to split it. The layout is saved per workspace.
-- **Scheduled tasks:** a prompt Pi runs in a folder on a schedule. Each run is an ordinary session: read what it did and carry on the conversation in the tasks view, or review its changes in the code view.
-- **Terminals, settings, worktrees:** terminal tabs anywhere, a commented settings file, and sessions that work in their own git worktree.
-- **One quick picker, extended by Pi:** files, commands and colour themes in one VS Code-style picker. Pi's own slash commands are in it too, including the ones your Pi extensions, prompt templates and skills add.
-- **A pet per session:** the front session's Glitch roams the window, says the gist of each reply, and brings its questions to answer on the spot. Throw it out onto the desktop, see-through on Windows, and it bounces off the screen's edges and keeps you posted from there. `/kill` gets it shot.
-- **Themes:** 30 bundled themes, including Catppuccin, Dracula, Nord, Gruvbox, Solarized, One Half, GitHub and Monokai, or any `.tmTheme` file, with a live preview.
-- Background saves, and nothing on screen you have to learn first: one search box, and controls where they act.
+Status: version 2, in alpha.
 
-## Install on WSL or Linux
+## What you need
 
-Release builds come from [the Release workflow](.github/workflows/release.yml): a version bump in `Cargo.toml` reaching `main` is built and released with its `v*` tag, as is a `v*` tag pushed by hand. Inside WSL (Windows 11 or Windows 10 with WSLg):
+- Windows 10 or 11, with the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Windows 11 has it already.
+- WSL 2 with an x86-64 Linux distro. WSL's localhost forwarding must be on, so Windows reaches `127.0.0.1:7140` in WSL. It is unless you've turned it off.
+- In WSL, Pi or Claude Code, or both, installed and signed in.
+- For pull requests and tickets: [dova](https://dova.maxjay.dev) 0.7.0 or newer in WSL, signed in to Azure DevOps.
+
+## Set up
+
+### 1. Install wbd in WSL
 
 ```sh
-curl -fsSL -o pw.tar.gz https://github.com/maxjay/pi-workbench/releases/latest/download/pi-workbench-x86_64-linux.tar.gz
-tar -xzf pw.tar.gz && ./pi-workbench/install-wsl.sh pw.tar.gz
-pi-workbench ~/code/my-project
+curl -fsSLo /tmp/wbd.deb https://workbench.maxjay.dev/wbd.deb && sudo apt install /tmp/wbd.deb
 ```
 
-[install-wsl.sh](scripts/install-wsl.sh) installs to `~/.local/bin`, adds a launcher that WSLg also lists in the Windows Start menu, installs missing runtime libraries with `apt`, and checks that Pi is installed inside Linux with Node.js 22.19 or newer. On WSL the app renders with Mesa's software OpenGL, because WSLg's GPU-backed OpenGL fails during setup; set `PI_WORKBENCH_GPU=1` to try the GPU anyway.
+This puts `wbd` in `/usr/bin`. On a distro without apt, take the static `wbd` binary from [its releases](https://github.com/maxjay/pi-workbench/releases?q=wbd-v&expanded=true) and put it on your PATH.
 
-## Getting started
-
-Install [Rust](https://rustup.rs). The repository pins the toolchain.
-
-Platform prerequisites:
-
-- **macOS:** Xcode command-line tools (`xcode-select --install`)
-- **Windows:** Visual Studio C++ Build Tools and the MSVC Rust toolchain
-- **Debian/Ubuntu:** `sudo apt install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libxkbcommon-x11-dev`
+### 2. Run wbd
 
 ```sh
-git clone https://github.com/maxjay/pi-workbench.git
-cd pi-workbench
-cargo run --release --locked -p pi-workbench -- /path/to/project
+wbd serve
 ```
 
-Omit the path to open the current directory. A graphical desktop is required; WSL needs WSLg.
+It prints `wbd 0.2.0 listening on 127.0.0.1:7140` and runs until you stop it with Ctrl+C or `SIGTERM`. Stopping it ends the agents and terminals it runs.
 
-## Working with Pi
+Run it from a shell whose PATH has `pi`, `claude` and `dova` on it, since it runs the ones it finds there. How you keep it running is up to you: a terminal, tmux, or a systemd user service of your own, such as this one in `~/.config/systemd/user/wbd.service`:
 
-Install Pi (`npm install -g @earendil-works/pi-coding-agent`) and sign in to a provider as usual. Each session runs its own `pi --mode rpc` in the workspace folder, so Pi uses your normal settings, credentials, extensions, and session store; nothing is installed into Pi.
+```ini
+[Service]
+ExecStart=/bin/sh -lc 'exec wbd serve'
 
-- **Sessions rail:** the sessions you opened, by the folder they work in, with their status (ready, working, needs you, stopped). Picking one switches to it in the pane used for conversations. **×** closes a session: its Pi stops and it leaves the list, but stays in Pi's store to open again.
-- **Kept as you left it:** the window remembers its folders and each folder's open sessions. They come back waiting (a ring rather than a dot), and Pi starts on one when you pick it.
-- **The window follows the session:** the window shows the folder of the session in front, with that folder's files, panes, terminals and changes. Picking a session in another folder brings that folder forward, and its own layout with it. Sessions in other folders keep running.
-- **Starting or opening a session:** **+ New** starts a session, opens one of the folder's past sessions, or opens another folder; **+** beside a folder starts one there or closes the folder. Until its first prompt, its composer shows where it starts: click the folder to start somewhere else (step up, into a subfolder, a folder Pi has worked in, or browse). Or just ask Pi; if Pi moves the session to another folder, the window goes with it.
-- **When Pi moves:** an extension can move Pi into another folder, for instance one that makes a workspace and works there. The workbench follows when Pi switches to a session in another folder (`ctx.switchSession`), or when an extension says so with `ctx.ui.setStatus("workspace", folder)`.
-- **Composer:** Enter sends, Shift+Enter adds a line. While Pi works, Enter steers it and Alt+Enter queues a follow-up for when it finishes.
-- **Files:** open files are saved before each prompt, so Pi reads what you see. While Pi runs, saves wait and then go through the same merge, so neither side is lost. Clicking an edit card opens the file next to the conversation; lines Pi changed stay highlighted until you type.
-- **Header:** session name, status, tokens, cost, context use, and the model picker.
-
-To pass extra arguments to Pi, set `PI_WORKBENCH_PI_ARGS`, for example `--provider <name> --model <id>`. `PI_WORKBENCH_PI` selects a different `pi` executable.
-
-## Scheduled tasks
-
-**Code | Tasks** in the title bar switches the window between the code and its tasks, with a count of runs that finished since you last looked. The tasks view lists every task, whatever folder it works in, with its runs beneath it.
-
-- **A task** is a name, a folder, a schedule and what Pi should do. **+ New** writes one; picking a task changes it, runs it now, pauses it or deletes it.
-- **When it runs** is set with controls: by hand only, every so many minutes or hours, or at a time on the days you tick (with Every day, Weekdays and Weekends to start from), in local time. The form says in words when it runs and when it would run next.
-- **Describe it instead:** type something like "every weekday morning at 9" and **Fill in**; Pi sets the controls, and says what it set, for you to check and change before saving. Pi only ever fills in the controls, so what is saved is what they show.
-- **A run** starts a new Pi session in the task's folder, named after the task and the time, without taking the front from the session you are in. It shows in the sessions rail like any other.
-- **Continue one conversation** instead, for something like reading your email each morning: every run adds that day's prompt to the same session, so you can ask about earlier days too ("has John replied since Monday?"). Picking a run opens the conversation where that run starts. If Pi is busy in it when a run comes due, the run's prompt waits as a follow-up; Pi compacts the conversation as it grows long. Email and other services come from your own Pi setup, such as an MCP server added with `pi mcp`.
-- **Picking a run** shows its conversation: read what Pi did, answer its questions, and carry on talking to it. **Review in code view** goes to that session in its folder, with the changes lens reading from the start of the run.
-- **When they run:** while the workbench is open. A task that came due while it was closed runs once when it opens, not once for each time it missed. Tasks are kept in `tasks.json` beside the window's saved state; deleting a task leaves its sessions in Pi's store.
-
-## The changes lens
-
-![Focus on changes, with a removed line shown in place and the change bar](docs/screenshots/lens-focus.png)
-
-There is no diff screen. One setting, **Changes since …** in the status bar, decides what everything is compared against, and every view reads through it:
-
-- **develop** (or `main`, `master`): where your branch left it, so other people's commits on develop never show up as your changes.
-- **session start** and **Pi's last turn**: the workspace is snapshotted before each prompt, so you can see exactly what a session, or its latest turn, did.
-- **last commit.**
-
-In the explorer, changed files are bright with their line counts and folders show how many changed files they hold; **Files | Changed** at the top of the explorer collapses the tree to just those files. In an editor, changed lines carry a bar, removed lines appear as red ghost lines where they were, and **Focus**, next to the changes summary at the bottom, fades everything more than three lines from a change. The bar over the change under the cursor can revert it (undoable), stage just those lines (as `git add -p` would that hunk), drop it into the composer to ask Pi, or mark it seen so it goes quiet; Alt+Down moves to the next change and on into the next changed file.
-
-The lens reads git without running the repository's filters or hooks, and the workspace is watched, so changes from a terminal or formatter are folded into open files and the lens like Pi's.
-
-![The explorer through the lens](docs/screenshots/lens-explorer.png)
-
-### Who changed it
-
-![Pi's lines, a teammate's commit, your edit, and a reindent filtered out](docs/screenshots/origins.png)
-
-Changed lines carry the colour of whoever wrote them:
-
-- **Pi:** lines Pi wrote, recognised against the edits recorded in Pi's own sessions for this folder, including sessions run from the command line.
-- **you:** your edits, and lines you committed.
-- **others:** lines committed by someone else, from `git blame` of the last commit compared with your `user.email`.
-
-Changes that only reformat (the same text once whitespace is ignored or, with [difftastic](https://difftastic.wilfred.me.uk) installed, the same syntax tree) keep a hairline in the margin and stay out of the way of navigation; **Show or hide formatting-only changes** in the palette brings them back. With **Changed** on, files are grouped under the Pi turn that changed them, newest first, with each turn's prompt; the rest are under **Other changes**.
-
-## Finding your way
-
-![Pi's commands in the quick picker](docs/screenshots/commands.png)
-
-One picker does it all, as in VS Code:
-
-- **Ctrl+P** opens files by name with fuzzy matching.
-- **Ctrl+Shift+P**, or `>` typed in the file picker, lists commands with their shortcuts.
-- **`/`** lists Pi's slash commands, with their descriptions and where they come from.
-- **Ctrl+T** picks a colour theme.
-- **Ctrl+Shift+F** searches file contents. Enter runs the search, and Enter again opens the selected hit at its line.
-
-The file list and search skip what `.gitignore` ignores. Files open highlighted and keep their cursor and scroll as you switch tabs, and the footer shows the cursor's line and column.
-
-### Extending it with Pi
-
-The picker asks the active session's Pi for its commands (`get_commands` over RPC) each time it opens. Whatever extends Pi extends the picker, with no workbench code:
-
-- an extension's `pi.registerCommand()`;
-- a prompt template in `prompts/`;
-- a skill.
-
-Picking one puts `/name ` in the composer, ready for its arguments. Pi runs it, and any questions it asks are answered inline in the conversation.
-
-### Themes
-
-![Catppuccin Latte, previewed from the picker](docs/screenshots/themes.png)
-
-Themes are TextMate themes, the format Sublime Text and `bat` use:
-
-- **Bundled:** the 30 themes from `bat`'s collection.
-- **Your own:** put `.tmTheme` files in a `themes` folder next to the settings file, or name a file's path in the settings.
-
-Code is coloured by the theme's own rules. The rest of the app is derived from the theme's colours, keeping text and accents readable and the three "who changed it" colours apart. **Ctrl+T** previews themes as you move through the list. Enter keeps one and writes it to the settings file; Escape puts back the one you had.
-
-## Panes and tabs
-
-![A Pi session beside two files, with terminal tabs in a pane below](docs/screenshots/panes.png)
-
-The window is yours to arrange. Every pane is a row of tabs, and a tab is a file, a Pi session or a terminal, all treated alike.
-
-- **Add:** a pane's **+** makes a new file, opens one, or starts a Pi session or a terminal in that pane.
-- **Split:** with the buttons in a pane's tab bar, Ctrl+\ (right) or Ctrl+Shift+\ (down). A split shows the same file or session on both sides; splitting a terminal starts another shell.
-- **Move:** drag a tab along its tab bar to reorder it, onto another pane to move it there, or onto a pane's edge to split that pane with it. Files from the explorer and sessions from the rail drag in the same way. Ctrl+Alt+Shift+arrows move the tab to the next pane, making one if there is none.
-- **Many tabs:** the wheel scrolls a tab bar sideways, Ctrl+PageDown and Ctrl+PageUp step through a pane's tabs, and the middle button closes a tab. Right-click a tab to close others or those to its right, split, end a session or restart a shell.
-- **Zoom:** Ctrl+= and Ctrl+- (or Ctrl+wheel) make one pane's text larger or smaller, whether it shows code, a Pi session or a terminal; Ctrl+0 or the pane's percentage puts it back. Click the status bar first and the same keys zoom the whole window instead (saved per workspace); click a pane to go back.
-- **Focus and resize:** Ctrl+Alt+arrows move between panes, dividers drag, and Ctrl+Shift+M maximises a pane and back.
-- **Close:** Ctrl+W closes a tab; closing several keeps any file with unsaved edits open. A file closes when no other pane shows it, asking first if it has unsaved edits. A session keeps running in the rail. A terminal ends with its last tab.
-
-Clicking a session in the rail shows it where it already is, or switches to it in the pane last used for sessions. The panes, their tabs, sizes and zoom are saved per workspace, and the sessions in them resume when you reopen it.
-
-## Glitch, the pet
-
-![Glitch saying the gist of a reply](docs/screenshots/pet.png)
-
-Glitch is your sessions' pet. Each session has its own, and the one in the window is the front session's: switch sessions and it is that session's Glitch.
-
-- **Its session:** it works while the session works, waits when it needs you, and looks pleased when it finishes.
-- **Each reply:** it says the gist of each reply. Click that to dismiss it.
-- **Questions:** when an extension asks something, the question appears in its bubble with its answers, so you can reply there.
-- **Getting about:** it starts at the foot of the sessions rail and goes wherever you drag it. Click it and it jumps. It watches the pointer and waves hello.
-- **Its size:** drag one of the corner grips that appear on hover to make it bigger or smaller. It grows up from its feet.
-- **Talking to it:** **Chat**, on hover, opens a box under its bubble. A message is a side question about its session, `/btw`: Pi answers with the session's history for context, in the pet's bubble, and the session is left as it was. Pick a session in the list left of the box to send to that session instead.
-- **Lost it?** When it is not in the window, the status bar says **Glitch is out** or **Glitch is hidden**. Click that, or run *Pet: find Glitch*, to bring it back.
-- **Light and dark:** dark themes get the charcoal Glitch, light themes the ivory one.
-
-**Throw it** and it leaves the window. It flies on across the screen, bounces off the monitor's edges (complaining if you throw it hard enough), and lands on the taskbar. **Swing it round** while you hold it: it spins as you swing, every turn makes the throw faster, and it tumbles through the air until it lands upright. **Pop out**, on hover, sends it out without the throw.
-
-Out on the desktop:
-
-- **See-through:** on Windows it is just Glitch, with no window around it. Its speech appears above it when it has something to say.
-- **Still that session's:** it speaks up on each of its session's replies. It also brings the other sessions' news and questions, its own session's first.
-- **Moving and dismissing:** drag it to move it, and it runs the way you drag. Throw it, or swing it round first, to fling it again; its speech goes where it goes. Click it to make it jump. Right-click for **Pop in** and **Hide**.
-- **Commands:** *Pet: pop the front session's pet out, or back in* and *Pet: show or hide* are in the command picker.
-- **Saved:** whether a pet is out or hidden is saved per workspace.
-
-Elsewhere, a popped-out pet sits in a small card instead, and a throw just drops it.
-
-**`/kill`** is for a session whose model has run on so long that it has lost the plot. It starts the session afresh, keeping only what is strictly important:
-
-1. That session's pet is shot. The window shakes and the pet is thrown across it, or, popped out, across the screen.
-2. Pi reads a copy of the old session, with no tools, and writes a handoff: the goal, decisions and constraints that still hold, the state of the work, the files that matter, open problems and the next step. Dead ends and chatter are left out.
-3. A fresh session takes the old one's place in every pane, with the handoff in its composer to check and send. The old session stops and stays in Recent.
-
-Add what to do next, as in `/kill finish the parser`, and the handoff ends with it. If the handoff cannot be written, the old session stays open; a run `/kill` stopped stays stopped.
-
-The workbench handles `/kill` itself; Pi never sees it. Extensions can still cue the pet through Pi's `pet` status line, and [extensions/pet.ts](extensions/pet.ts) adds `/pet-say <text>` that way:
-
-```ts
-ctx.ui.setStatus("pet", `kill:${Date.now()}`); // shot and thrown (just the animation)
-ctx.ui.setStatus("pet", "say:Tests pass");     // said in its bubble
-ctx.ui.setStatus("pet", "wave");               // or "jump"
+[Install]
+WantedBy=default.target
 ```
 
-To install it, copy it into `~/.pi/agent/extensions/`.
+### 3. Run the app
 
-## Terminals, settings and worktrees
+Download [workbench.exe](https://workbench.maxjay.dev/workbench.exe) and run it. There's nothing to install. It isn't signed, so Windows may warn you: choose **More info**, then **Run anyway**.
 
-![A terminal tab running git](docs/screenshots/terminal.png)
+The window connects to wbd by itself. If wbd isn't running, Home says "wbd isn't running in WSL", and the window connects as soon as it is.
 
-**Ctrl+Shift+`** opens a terminal tab, and a pane's **+** opens one there. **Ctrl+`** jumps to the last terminal, opening one along the bottom if there is none, and from a terminal back to where you were. Terminals start in the workspace folder: PowerShell on Windows, `$SHELL` elsewhere. Each is a full terminal emulator (`alacritty_terminal`), so pagers, editors and colours work. While one has focus it keeps Ctrl keys such as Ctrl+C, Ctrl+P and Ctrl+W, except for the terminal keys, the palette, session switching, moving between panes and tabs, and zoom. Ctrl+Shift+V pastes, and the wheel scrolls back.
+## Use it
 
-**Ctrl+,** opens the settings file (`settings.json` in the app's configuration folder), created with every setting and a comment explaining it. It sets:
+### Home
 
-- the colour theme;
-- the editor and terminal font and size;
-- the base branch for "Changes since";
-- how Pi is started;
-- the terminal's shell;
-- shortcuts, by command name, such as `"QuickOpen": "ctrl+o"`, or `""` to remove one. A command's name is its identifier in [commands.rs](apps/desktop/src/commands.rs).
+- **The ask line** at the top starts work. Write what you want and press **Start**.
+  - With no repo picked, it starts a **scratchpad**: a folder of its own for the agent.
+  - Pick a repo from the list beside it and it starts a **codespace** in that repo: a git worktree of your clone on a branch of its own, so your clone is left as it is.
+- **Tickets** and **Pull requests**: yours, from Azure DevOps. Click one to open it in a tab.
+- **To review**: pull requests by the people, teams, repos or projects you pick with **Choose**.
+- **Codespaces**: everything you've started, to open again. **Open folder** opens any folder in WSL as a codespace.
 
-Settings apply as you save, except fonts and shortcuts, which apply to new windows.
+### A codespace
 
-**New Pi session in its own worktree** (palette) checks out the current commit as a new branch `pi/pi-<time>` in a sibling folder `<repository>-worktrees/`, and starts a fresh session there, the window following it. Pi then works apart from your checkout, and merging its branch is up to you.
+The folder's files, an editor, terminals, and the conversation with the agent. What you and the agent change is on disk in WSL, so your own tools there see it too.
 
-## Shortcuts
+While it works, the agent can bring more of your repos into the codespace. It asks first, on a card in the conversation, and adds a worktree of each one you agree to. It can also name the work, which names the codespace and the branch in every repo in it.
 
-Use Ctrl on Windows/Linux or Cmd on macOS. Session cycling uses Ctrl everywhere, because Cmd+Tab switches apps on macOS.
+Close the window and the agents and terminals carry on in wbd. Open it again and they're still there.
 
-| Shortcut | Action |
-| --- | --- |
-| Ctrl/Cmd+N | New session |
-| Ctrl+Tab, Ctrl+Shift+Tab | Next or previous session |
-| Ctrl/Cmd+1 … 9 | Go to session 1 … 9 |
-| Ctrl/Cmd+J | Show the Pi session |
-| Ctrl/Cmd+P | Open file by name |
-| Ctrl/Cmd+Shift+F | Search in files |
-| Alt+Down, Alt+Up | Next or previous change, across files |
-| Ctrl/Cmd+Shift+H | Focus on changes |
-| Ctrl/Cmd+Shift+G | Show only changed files |
-| Ctrl/Cmd+S | Save file |
-| Ctrl/Cmd+Q | Close window |
-| Ctrl/Cmd+B | Toggle explorer |
-| Ctrl+` | Terminal, or back to where you were |
-| Ctrl+Shift+` | New terminal |
-| Ctrl/Cmd+, | Open settings file |
-| Ctrl/Cmd+\, Ctrl/Cmd+Shift+\ | Split right, split down |
-| Ctrl/Cmd+Alt+arrows | Focus the pane on that side |
-| Ctrl/Cmd+Alt+Shift+arrows | Move the tab to the pane on that side |
-| Ctrl/Cmd+Shift+M | Maximise or restore the pane |
-| Ctrl/Cmd+W | Close tab |
-| Ctrl/Cmd+PageDown, Ctrl/Cmd+PageUp | Next or previous tab in the pane |
-| Ctrl/Cmd+=, Ctrl/Cmd+-, Ctrl/Cmd+0 | Zoom the pane in, out, back |
-| Ctrl/Cmd+Shift+P | All commands (also `>` in the file picker; `/` for Pi's) |
-| Ctrl/Cmd+T | Colour theme |
-| Escape | Dismiss palette or dialog |
+### A pull request
 
-## Development
+- The changed files as a tree, and a file's diff in one column or split, with what's been said under the lines it's about.
+- A thread is one chat: comments other people see, and what you and the agent say to each other, which only you see. **Ask** is a switch on the line you write in, and Tab toggles it: on, Enter goes to the agent; off, Enter posts. **Draft** has the agent write a comment for you to change and post. Right-click on lines for **Comment** and **Ask**.
+- **Review** has the agent read the whole change. Its summary goes in the chat on the right, and what it finds goes under the lines, for you alone.
+- The overview has the title and description, which you can change and add pictures to, the linked tickets, what must be true to complete, and the threads about the whole change. Your vote, **Complete** and **Abandon** are in the bar.
+- The agent works on a pull request in a checkout of its own, in the workbench's folder (see Settings). It's made from your clone the first time you ask the agent something, and removed when the pull request is completed or abandoned.
 
-| Source | Responsibility |
-| --- | --- |
-| [session.rs](apps/desktop/src/session.rs) | One Pi session: process, timeline, questions, history, model and usage |
-| [sessions.rs](apps/desktop/src/sessions.rs) | Open sessions, the active one, and recent sessions from Pi's store |
-| [window.rs](apps/desktop/src/window.rs) | The folders open in a window, the one shown, and following sessions between them |
-| [workspace.rs](apps/desktop/src/workspace.rs) | One folder: opening files, panes, confirmations, layout |
-| [documents.rs](apps/desktop/src/documents.rs) | Buffers, saves, reloads, merging outside changes |
-| [lens.rs](apps/desktop/src/lens.rs) | The changes lens: baseline, changed files, per-file diffs, seen changes |
-| [origins.rs](apps/desktop/src/origins.rs) | Who wrote each changed line, and which changes only reformat |
-| [watcher.rs](apps/desktop/src/watcher.rs) | Watching the workspace for outside changes |
-| [markdown.rs](apps/desktop/src/markdown.rs) | Reply markdown to timeline blocks |
-| [syntax.rs](apps/desktop/src/syntax.rs) | Highlighting open files off the UI thread |
-| [terminal.rs](apps/desktop/src/terminal.rs) | The shell, its screen, and key encoding |
-| [settings.rs](apps/desktop/src/settings.rs) | The settings in effect, re-read when the file changes |
-| [explorer.rs](apps/desktop/src/explorer.rs) | Directory loading and cache |
-| [commands.rs](apps/desktop/src/commands.rs) | Actions and shortcuts |
-| [ui/](apps/desktop/src/ui) | Views and styling: rail, conversation, panes, changes |
-| [ui/lens_doc.rs](apps/desktop/src/ui/lens_doc.rs) | Ghost lines, change bars, focus and highlighting inside an editor |
-| [ui/finder.rs](apps/desktop/src/ui/finder.rs) | The quick picker: files, commands, Pi's commands, themes, search |
-| [ui/color.rs](apps/desktop/src/ui/color.rs) | The colours in use, from the current theme |
-| [ui/terminal.rs](apps/desktop/src/ui/terminal.rs) | A terminal tab |
-| [panes.rs](apps/desktop/src/panes.rs) | The pane tree: splits, tabs, moving, saving |
-| [ui/editor.rs](apps/desktop/src/ui/editor.rs) | A pane: its tab bar, dragging tabs, and what the active tab shows |
-| [pet.rs](apps/desktop/src/pet.rs) | Each session's Glitch: animations, moods, what it says, questions, and the `/kill` timeline |
-| [ui/pet.rs](apps/desktop/src/ui/pet.rs) | Glitch on screen: the sprite, its bubble, roaming the window or popped out |
-| [ui/pet_window.rs](apps/desktop/src/ui/pet_window.rs) | The see-through window a popped-out Glitch lives in on Windows |
-| [workbench-core](crates/workbench-core/src) | File operations, layout storage, settings, line diffs, merges, git access (read-only, plus worktrees), blame, difftastic |
-| [workbench-text](crates/workbench-text/src) | Syntax highlighting, themes, the gitignore-aware file index and fuzzy matching, content search |
-| [pi-client](crates/pi-client/src) | Starting Pi in RPC mode, its events and commands, its session store |
+### A ticket
 
-To add an action, update `Command`, `COMMANDS`, `Command::details`, and `execute` in `commands.rs`. Keep its behavior in the module that owns the relevant state.
+What a ticket shows depends on its type: its text, fields, states and the type that goes under it are read from Azure DevOps. Change fields where they are, add tickets under it by typing, and tick them off in place. Its discussion is a chat like a pull request's thread.
+
+**Start** begins work on it in one of your repos: a new branch from the repo's main one, linked to the ticket, and the ticket assigned to you. The agent can take the ticket as its brief.
+
+What you and the agent say to each other, and which files you've read, are kept in the window's own storage. They never go to Azure DevOps.
+
+### Settings
+
+- **Agents**: whether Pi and Claude Code were found in WSL, and which one new conversations start with. You can pick another agent, model or effort for any conversation, where you write. Whether Claude Code asks before it edits a file or runs a command is set here too.
+- **Azure DevOps**: the organizations to ask. Leave it empty to use the ones your clones come from.
+- **Folders**:
+  - **Your repos**: `~/Developer` unless you change it. Your clones are found by looking in this folder, and nothing in them is changed by looking.
+  - **The workbench's own**: `~/.workbench` unless you change it. Scratchpads, codespaces and pull request checkouts go here.
+- **This machine**: the wbd version, the distro, the dova version, and the **Log** of everything wbd did. Check the log first when something goes wrong.
+
+## When something's wrong
+
+- **"wbd isn't running in WSL"**: start `wbd serve` in WSL. If it is running and the window still can't reach it, run `curl.exe 127.0.0.1:7140` in Windows PowerShell. "Empty reply from server" means Windows reaches wbd. "Couldn't connect" means it doesn't: WSL's localhost forwarding is off.
+- **wbd says "couldn't listen on 127.0.0.1:7140 … Is wbd running already?"**: another wbd has the port. Only one runs at a time.
+- **Settings says an agent or dova is "not found in WSL"**: it isn't on the PATH of the shell that ran `wbd serve`. Start wbd from a shell that has it, or set `WB_PI`, `WB_CLAUDE` or `WB_DOVA` to its path.
+- **Pull requests or tickets don't load**: run `dova` in WSL yourself and check that you're signed in.
+
+### Where things are kept
+
+- wbd's own files, such as settings, conversations and the log: `~/.local/share/workbench`, or `$WB_DATA_DIR` if you set it.
+- Scratchpads, codespaces and pull request checkouts: the workbench's own folder, `~/.workbench` unless Settings says otherwise.
+- The window's own storage: `%LOCALAPPDATA%\dev.maxjay.workbench` on Windows.
+
+### Updating
+
+- **The app**: download the new `workbench.exe` and use it in place of the old one.
+- **wbd**: install the new `.deb` the same way as the first, then restart `wbd serve`.
+
+The two are released apart, each with its own version.
+
+## How it's built
+
+```
+ Windows                                   WSL
+┌─────────────────────────────┐          ┌────────────────────────────┐
+│ app/ui       the page       │WebSocket │ crates/wbd                 │
+│  Solid + TypeScript         │◄────────►│  Rust, a daemon: it does   │
+│                             │  JSON,   │  the work pages ask for,   │
+│ hosts/windows  the app      │  :7140   │  next to the code, the     │
+│  a window around the page   │          │  agents and dova           │
+└─────────────────────────────┘          └────────────────────────────┘
+        crates/protocol: every message both sides can send
+```
+
+- **The page** draws everything and keeps a copy of what wbd last told it.
+- **The app** embeds the built page and opens it in the system WebView2 runtime. That's all: it doesn't start or touch WSL.
+- **wbd** does the work. Every page that connects hears what it says, and what it runs outlives the page that started it.
+- **The protocol** is JSON-RPC 2.0, one object per WebSocket message. wbd refuses any browser page but the app's. The Rust types in `crates/protocol` are the source, and the TypeScript types in `app/ui/src/protocol` are generated from them by `cargo test -p protocol`.
+- **`wb`** is wbd under another name, on the PATH of every agent wbd starts. It's how the agent asks the workbench for things: `wb repos`, `wb add` and `wb name`.
+
+## Develop
+
+The page and the app need `wbd serve` running in WSL.
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo build --workspace --locked
+cd app/ui && npm install
+npm run dev                        # the page in a browser, at 127.0.0.1:5173
+npm run desktop                    # build the page and run the native Windows host
+npm run check                      # Biome and TypeScript
 ```
 
-### Testing with a fake model
+In WSL: `cargo test -p protocol -p wbd`.
 
-[scripts/fake-model.mjs](scripts/fake-model.mjs) is a scripted OpenAI-compatible server for running Pi without a provider. A prompt that is a JSON array of steps drives it, and `FAKE_MODEL_SCRIPT` names a file of steps to use for any other prompt; see the file header. Point Pi at it with a separate agent directory so your own configuration and sessions are untouched:
+## Release
 
-```sh
-node scripts/fake-model.mjs 47124 &
-mkdir -p /tmp/pi-fake && echo '{"providers":{"fake":{"baseUrl":"http://127.0.0.1:47124/v1","api":"openai-completions","apiKey":"fake","models":[{"id":"fake"}]}}}' > /tmp/pi-fake/models.json
-PI_CODING_AGENT_DIR=/tmp/pi-fake PI_WORKBENCH_PI_ARGS="--provider fake --model fake" cargo run -p pi-workbench
-```
+To build the standalone Windows executable, run `.\scripts\build-windows.ps1` from the repository root. The resulting file is `target/x86_64-pc-windows-msvc/release/workbench.exe`.
 
-`PI_CLIENT_LIVE=1 cargo test -p pi-client` runs the same setup against the installed `pi`.
+The app and wbd are released apart, each with a version of its own.
 
-## Current limitations
+- **The app**: set the version in the root `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe`.
+- **wbd**: set the version in `crates/wbd/Cargo.toml`, then push a matching tag such as `wbd-v0.1.0`. CI publishes the static `wbd` and `wbd_0.1.0_amd64.deb`, which puts it in `/usr/bin`. `scripts/deb.sh` makes the package.
 
-- UTF-8 files only; 4 MiB per file, 64 open documents
-- No LSP yet
-- The terminal has no text selection or copy yet
-- Focus fades unchanged lines rather than folding them; the editor needs equal line heights
-- Sessions in one window share its checkout; two sessions editing the same lines will conflict (use a worktree session to keep them apart)
-- Workspace layouts are saved on normal close; unsaved edits have no crash recovery
+After either, [workbench.maxjay.dev](https://workbench.maxjay.dev) serves the newest of both: `workbench.exe` and `wbd.deb`.
+
+## Licence
+
+Copyright 2026 Max Jay. All rights reserved. This is not open source. See [LICENSE](LICENSE).

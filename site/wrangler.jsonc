@@ -1,0 +1,10 @@
+// workbench.maxjay.dev: Cloudflare serves the files in public/ as they are. There is no Worker code.
+// The site workflow puts workbench.exe and wbd.deb in public/ before deployment.
+{
+  "name": "workbench",
+  "compatibility_date": "2026-11-01",
+  "routes": [{ "pattern": "workbench.maxjay.dev", "custom_domain": true }],
+  "assets": {
+    "directory": "./public"
+  }
+}
