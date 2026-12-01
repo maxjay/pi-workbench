@@ -1,7 +1,7 @@
 // Development only: lets the page run in a plain browser, outside the app.
 // `npm run dev` passes the page's WebSocket at /wbd through to the wbd daemon
 // on 127.0.0.1:7140 (WBD_PORT moves it), the way the app's page talks to it
-// directly. wbd runs on its own, in WSL: `scripts/wbd.sh` builds and restarts it.
+// directly. wbd runs on its own, in WSL.
 
 import type { Plugin } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';

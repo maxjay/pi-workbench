@@ -35,10 +35,13 @@ After the plan, the pull request's tab and the ticket's tab were written again f
 
 ## Develop
 
-`wbd` is built inside WSL, the page and the app on Windows.
+`wbd` is built inside WSL, the page and the app on Windows. To run your build of `wbd`, in WSL, with the service from the `.deb` or from `crates/wbd/dist/wbd.service` in `~/.config/systemd/user`:
 
 ```sh
-wsl -e sh -l scripts/wbd.sh        # build wbd, put it in ~/.local/bin and restart the service
+cargo build -p wbd && cp target/debug/wbd ~/.local/bin/ && systemctl --user restart wbd
+```
+
+```sh
 cd app/ui && npm install
 npm run dev                        # the page in a browser, at 127.0.0.1:5173
 npm run desktop                    # build the page and run the native Windows host
@@ -56,7 +59,7 @@ The app and `wbd` are released apart, each with a version of its own.
 - **The app**: set the version in the root `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe`.
 - **wbd**: set the version in `crates/wbd/Cargo.toml`, then push a matching tag such as `wbd-v0.1.0`. CI publishes the static `wbd` and `wbd_0.1.0_amd64.deb`, which puts it in `/usr/bin` with the systemd user service from `crates/wbd/dist` and restarts it. `scripts/deb.sh` makes the package.
 
-After either, [workbench.maxjay.dev](https://workbench.maxjay.dev) serves the newest of both: `workbench.exe` and `wbd.deb`. A `wbd` release needs no app release, and the other way round. The service runs `wbd` from a login shell, so a `wbd` in `~/.local/bin`, from `scripts/wbd.sh`, comes before the installed one.
+After either, [workbench.maxjay.dev](https://workbench.maxjay.dev) serves the newest of both: `workbench.exe` and `wbd.deb`. A `wbd` release needs no app release, and the other way round. The service runs `wbd` from a login shell, so a `wbd` in `~/.local/bin` comes before the installed one.
 
 ## Licence
 
