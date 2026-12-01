@@ -108,7 +108,10 @@ impl Running {
             }
             let message = match errors.join().ok().flatten() {
                 Some(last) => format!("exit:{last}"),
-                None => "exit:wbd did not start. Is it installed in WSL?".into(),
+                None => {
+                    "exit:wbd did not start. Is it installed in WSL? workbench.maxjay.dev says how."
+                        .into()
+                }
             };
             notify(message);
         });

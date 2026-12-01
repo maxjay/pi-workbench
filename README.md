@@ -51,7 +51,14 @@ In WSL: `cargo test -p protocol -p wbd`.
 
 To build the standalone Windows executable, run `.\scripts\build-windows.ps1` from the repository root. The resulting file is `target/x86_64-pc-windows-msvc/release/workbench.exe`.
 
-Set the version in `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe` as the Windows release asset and makes it available on [workbench.maxjay.dev](https://workbench.maxjay.dev).
+The app and `wbd` are released apart, each with a version of its own.
+
+- **The app**: set the version in the root `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe`.
+- **wbd**: set the version in `crates/wbd/Cargo.toml`, then push a matching tag such as `wbd-v0.1.0`. CI publishes the static `wbd` and `wbd_0.1.0_amd64.deb`, which puts it in `/usr/bin`. `scripts/deb.sh` makes the package.
+
+After either, [workbench.maxjay.dev](https://workbench.maxjay.dev) serves the newest of both: `workbench.exe` and `wbd.deb`. A `wbd` release needs no app release, and the other way round. A newer `wbd` replaces the running daemon the next time the window starts it.
+
+A `wbd` in `~/.local/bin`, from `scripts/wbd.sh`, comes before the installed one on the usual PATH.
 
 ## Licence
 
