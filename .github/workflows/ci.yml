@@ -126,8 +126,9 @@ jobs:
           name: wbd-linux
       # GitHub's latest release stays the app's: that is what people download.
       - run: |
+          # The tag itself has a dash, so only the version after it says whether it is a pre-release.
           prerelease=()
-          [[ "$GITHUB_REF_NAME" == *-* ]] && prerelease=(--prerelease)
+          [[ "${GITHUB_REF_NAME#wbd-v}" == *-* ]] && prerelease=(--prerelease)
           gh release create "$GITHUB_REF_NAME" wbd wbd_*.deb --repo "$GITHUB_REPOSITORY" --title "wbd ${GITHUB_REF_NAME#wbd-v}" --latest=false "${prerelease[@]}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
