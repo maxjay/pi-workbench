@@ -1,4 +1,5 @@
-# Publishes site/public and the newest v2 release at workbench.maxjay.dev/workbench.exe.
+# Publishes site/public, the newest v2 release at workbench.maxjay.dev/workbench.exe,
+# and the newest wbd release at workbench.maxjay.dev/wbd.deb.
 # Runs after every release, and by hand (Actions, site, Run workflow) to publish
 # a change to the page alone.
 #
@@ -36,6 +37,20 @@ jobs:
           if [[ ! -f "$binary" ]]; then binary="released/$legacy"; fi
           cp "$binary" site/public/workbench.exe
           sed -i "s/__VERSION__/$tag/g; s/__COMMIT__/$commit/g" site/public/index.html
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - name: Put the newest wbd release's .deb and version on the page
+        run: |
+          tag=$(gh release list --limit 50 --json tagName,isDraft \
+            --jq '[.[] | select(.isDraft | not) | .tagName | select(startswith("wbd-v"))][0] // empty')
+          if [ -z "$tag" ]; then
+            echo "::error::There is no wbd release to publish yet"
+            exit 1
+          fi
+          gh release download "$tag" --pattern 'wbd_*.deb' --dir released-wbd
+          cp released-wbd/wbd_*.deb site/public/wbd.deb
+          sed -i "s/__WBD_VERSION__/${tag#wbd-v}/g; s/__WBD_TAG__/$tag/g" site/public/index.html
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

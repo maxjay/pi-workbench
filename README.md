@@ -55,7 +55,7 @@ The app and `wbd` are released apart, each with a version of its own.
 - **The app**: set the version in the root `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe`.
 - **wbd**: set the version in `crates/wbd/Cargo.toml`, then push a matching tag such as `wbd-v0.1.0`. CI publishes the static `wbd` and `wbd_0.1.0_amd64.deb`, which puts it in `/usr/bin`. `scripts/deb.sh` makes the package.
 
-A `wbd` release needs no app release, and the other way round. After an app release, [workbench.maxjay.dev](https://workbench.maxjay.dev) serves its `workbench.exe`.
+A `wbd` release needs no app release, and the other way round. After either, [workbench.maxjay.dev](https://workbench.maxjay.dev) serves the newest of both: `workbench.exe` and `wbd.deb`.
 
 ## Licence
 
