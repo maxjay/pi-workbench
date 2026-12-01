@@ -35,11 +35,7 @@ After the plan, the pull request's tab and the ticket's tab were written again f
 
 ## Develop
 
-`wbd` is built inside WSL, the page and the app on Windows. To run your build of `wbd`, in WSL, with the service from the `.deb` or from `crates/wbd/dist/wbd.service` in `~/.config/systemd/user`:
-
-```sh
-cargo build -p wbd && cp target/debug/wbd ~/.local/bin/ && systemctl --user restart wbd
-```
+The page and the app need `wbd` running in WSL: install the `.deb`.
 
 ```sh
 cd app/ui && npm install
