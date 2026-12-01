@@ -20,25 +20,25 @@ After the plan, the pull request's tab and the ticket's tab were written again f
  Windows                                   WSL
 ┌─────────────────────────────┐          ┌────────────────────────────┐
 │ app/ui       the page       │WebSocket │ crates/wbd                 │
-│  Solid + TypeScript         │◄────────►│  Rust, a daemon: it does   │
-│                             │  JSON    │  the work pages ask for,   │
-│ hosts/windows  the app      │          │  next to the code, the     │
-│  a window; runs `wbd start` │─wsl.exe─►│  agents and dova           │
+│  Solid + TypeScript         │◄────────►│  Rust, a systemd user      │
+│                             │  JSON,   │  service: it does the work │
+│ hosts/windows  the app      │  :7140   │  pages ask for, next to    │
+│  a window around the page   │          │  the code, agents and dova │
 └─────────────────────────────┘          └────────────────────────────┘
         crates/protocol: every message both sides can send
 ```
 
 - **The page** draws everything and keeps a copy of what `wbd` last told it.
-- **The app** embeds the built page and opens it in the system WebView2 runtime. It runs `wbd start --hold` through `wsl.exe`, which starts the daemon unless it runs and prints its port and a token, and hands those to the page. It keeps that `wsl.exe` open while the window is, so WSL keeps running.
-- **wbd** is a daemon inside WSL, one per user, and does the work. What it runs, the agents and the terminals, outlives the window: close it and open it again, and they are still there. `wbd stop` ends it. A `wbd start` from a newer build replaces a daemon from an older one.
-- **The protocol** is JSON-RPC 2.0, one object per WebSocket message, on `127.0.0.1`. A page shows the token from `wbd.json` in `wbd`'s data folder, readable only by you. The Rust types in `crates/protocol` are the source, and the TypeScript types in `app/ui/src/protocol` are generated from them by `cargo test -p protocol`.
+- **The app** embeds the built page and opens it in the system WebView2 runtime. That's all: it doesn't start or touch WSL.
+- **wbd** runs inside WSL as a systemd user service, whenever WSL does, and does the work. What it runs, the agents and the terminals, outlives the window: close it and open it again, and they are still there. `systemctl --user restart wbd` restarts it, and `journalctl --user -u wbd` shows what it said.
+- **The protocol** is JSON-RPC 2.0, one object per WebSocket message, on `127.0.0.1:7140`. The page connects there, and again whenever wbd comes back. No web page but the app's may connect. The Rust types in `crates/protocol` are the source, and the TypeScript types in `app/ui/src/protocol` are generated from them by `cargo test -p protocol`.
 
 ## Develop
 
 `wbd` is built inside WSL, the page and the app on Windows.
 
 ```sh
-wsl -e sh -l scripts/wbd.sh        # build wbd and put it in ~/.local/bin, in WSL
+wsl -e sh -l scripts/wbd.sh        # build wbd, put it in ~/.local/bin and restart the service
 cd app/ui && npm install
 npm run dev                        # the page in a browser, at 127.0.0.1:5173
 npm run desktop                    # build the page and run the native Windows host
@@ -54,11 +54,9 @@ To build the standalone Windows executable, run `.\scripts\build-windows.ps1` fr
 The app and `wbd` are released apart, each with a version of its own.
 
 - **The app**: set the version in the root `Cargo.toml`, then push a matching tag such as `v2.0.0-alpha.2`. CI publishes `workbench.exe`.
-- **wbd**: set the version in `crates/wbd/Cargo.toml`, then push a matching tag such as `wbd-v0.1.0`. CI publishes the static `wbd` and `wbd_0.1.0_amd64.deb`, which puts it in `/usr/bin`. `scripts/deb.sh` makes the package.
+- **wbd**: set the version in `crates/wbd/Cargo.toml`, then push a matching tag such as `wbd-v0.1.0`. CI publishes the static `wbd` and `wbd_0.1.0_amd64.deb`, which puts it in `/usr/bin` with the systemd user service from `crates/wbd/dist` and restarts it. `scripts/deb.sh` makes the package.
 
-After either, [workbench.maxjay.dev](https://workbench.maxjay.dev) serves the newest of both: `workbench.exe` and `wbd.deb`. A `wbd` release needs no app release, and the other way round. A newer `wbd` replaces the running daemon the next time the window starts it.
-
-A `wbd` in `~/.local/bin`, from `scripts/wbd.sh`, comes before the installed one on the usual PATH.
+After either, [workbench.maxjay.dev](https://workbench.maxjay.dev) serves the newest of both: `workbench.exe` and `wbd.deb`. A `wbd` release needs no app release, and the other way round. The service runs `wbd` from a login shell, so a `wbd` in `~/.local/bin`, from `scripts/wbd.sh`, comes before the installed one.
 
 ## Licence
 

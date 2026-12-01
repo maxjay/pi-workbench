@@ -2,9 +2,10 @@
 // `ask` sends a call and resolves with its answer, `onEvent` hears what wbd
 // says on its own. JSON-RPC 2.0, one object per WebSocket message.
 //
-// wbd is a daemon in WSL, and the page talks to it directly. In the app, the
-// window starts it (`wbd start`) and says where it listens. In a plain browser
-// (`npm run dev`), the dev server does that and passes the messages through.
+// wbd is a daemon in WSL, run by systemd, on 127.0.0.1:7140. The app's page
+// talks to it there. In a plain browser (`npm run dev`) the dev server passes
+// the messages through. While wbd isn't there, the page tries again now and
+// then, and carries on when it is.
 
 import { createSignal } from 'solid-js';
 import { desktop } from './host';
@@ -74,13 +75,19 @@ const [connection, setConnection] = createSignal(0);
 
 export { connection };
 
-/** Starts wbd, unless it runs, and connects to it. Call it again to start over. */
+/** Where wbd listens. */
+const PORT = 7140;
+/** How long the page waits before it tries again, while wbd isn't there. */
+const AGAIN = 2000;
+let again: ReturnType<typeof setTimeout> | undefined;
+
+/** Connects to wbd. While it isn't there, it tries again every few seconds. */
 export async function connect() {
-  setStatus('connecting');
-  setStopReason();
+  clearTimeout(again);
+  // Trying again while down says nothing new: the page stays down until wbd answers.
+  if (status() !== 'down') setStatus('connecting');
   try {
-    const url = desktop ? await addressFromApp(desktop) : `ws://${location.host}/wbd`;
-    send = await reach(url);
+    send = await open(desktop ? `ws://127.0.0.1:${PORT}/` : `ws://${location.host}/wbd`);
     for (const line of unsent.splice(0)) send(line);
   } catch (err) {
     down(err instanceof Error ? err.message : String(err));
@@ -92,6 +99,7 @@ function receive(text: string) {
   if (line.method === 'event' && line.params) {
     if (line.params.event === 'ready') {
       setStatus('ready');
+      setStopReason();
       setConnection((n) => n + 1);
     }
     for (const listener of listeners) listener(line.params);
@@ -104,7 +112,7 @@ function receive(text: string) {
   else if (line.result) call?.resolve(line.result);
 }
 
-/** wbd stopped: nothing asked will be answered. */
+/** wbd isn't there: nothing asked will be answered until it is. */
 function down(reason: string) {
   send = undefined;
   setStatus('down');
@@ -112,22 +120,8 @@ function down(reason: string) {
   for (const call of waiting.values()) call.reject(new DaemonError(reason));
   waiting.clear();
   unsent.length = 0;
-}
-
-/**
- * Opens the WebSocket, trying again for a few seconds: WSL makes a port that was just opened
- * reachable from Windows a moment after it opens.
- */
-async function reach(url: string) {
-  const until = Date.now() + 5000;
-  for (;;) {
-    try {
-      return await open(url);
-    } catch (err) {
-      if (Date.now() > until) throw err;
-      await new Promise((wait) => setTimeout(wait, 250));
-    }
-  }
+  clearTimeout(again);
+  again = setTimeout(() => void connect(), AGAIN);
 }
 
 /** Opens the WebSocket. Resolves with how to send, once it is open. */
@@ -141,40 +135,8 @@ function open(url: string) {
     };
     socket.onmessage = (e) => receive(String(e.data));
     socket.onclose = (e) => {
-      if (!opened) return reject(new Error(e.reason || "couldn't reach wbd"));
-      // A page that was working connects again at once: wbd may only have been replaced.
-      const was = status() === 'ready';
+      if (!opened) return reject(new Error(e.reason || "wbd isn't running in WSL"));
       down(e.reason || 'wbd stopped');
-      if (was) setTimeout(() => void connect(), 500);
     };
   });
-}
-
-/** Where wbd listens, as `wbd start` printed it. */
-interface Address {
-  port: number;
-  token: string;
-}
-
-/** The app's answer to `start`, while the page waits for it. */
-let starting: { resolve: (address: Address) => void; reject: (err: Error) => void } | undefined;
-/** The app's messages are listened for once, however often wbd is started. */
-let hearing = false;
-
-/** Asks the window to start wbd, unless it runs. Resolves with where to connect. */
-async function addressFromApp(host: NonNullable<typeof desktop>) {
-  if (!hearing) {
-    host.addEventListener('message', ({ data }) => {
-      const waiting = starting;
-      starting = undefined;
-      if (data.startsWith('address:')) waiting?.resolve(JSON.parse(data.slice(8)) as Address);
-      else if (data.startsWith('exit:')) waiting?.reject(new Error(data.slice(5)));
-    });
-    hearing = true;
-  }
-  const address = await new Promise<Address>((resolve, reject) => {
-    starting = { resolve, reject };
-    host.postMessage('start');
-  });
-  return `ws://127.0.0.1:${address.port}/?token=${encodeURIComponent(address.token)}`;
 }

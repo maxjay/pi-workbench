@@ -21,7 +21,6 @@ fn wbd() -> Wbd {
 #[test]
 fn a_page_hears_first_that_wbd_is_ready_then_its_terminals() {
     let wbd = wbd();
-    assert_eq!(wbd.address["version"], env!("CARGO_PKG_VERSION"));
     let mut page = wbd.page();
     assert_eq!(
         page.next(),
@@ -82,21 +81,16 @@ fn refuses_what_it_cannot_read_and_keeps_going() {
 }
 
 #[test]
-fn only_a_page_with_the_token_from_the_app_gets_in() {
+fn no_web_page_but_the_app_gets_in() {
     let wbd = wbd();
-    assert!(wbd.connect("/", None).is_err());
-    assert!(wbd.connect("/?token=guess", None).is_err());
-    let token = wbd.address["token"].as_str().unwrap();
-    let path = format!("/?token={token}");
-    assert!(wbd.connect(&path, Some("https://example.com")).is_err());
-    assert!(wbd.connect(&path, Some("http://tauri.localhost")).is_ok());
+    assert!(wbd.connect(Some("https://example.com")).is_err());
+    assert!(wbd.connect(Some("http://tauri.localhost")).is_ok());
+    assert!(wbd.connect(None).is_ok());
 }
 
 #[test]
-fn one_daemon_runs_for_every_start_and_every_page_hears_it() {
+fn every_page_hears_it_and_what_a_page_started_outlives_it() {
     let wbd = wbd();
-    assert_eq!(wbd.started(), wbd.address, "the one that runs is reused");
-
     let (mut one, mut two) = (wbd.page(), wbd.page());
     let cwd = wbd.dir.path().display().to_string();
     one.send(json!({
@@ -119,13 +113,23 @@ fn one_daemon_runs_for_every_start_and_every_page_hears_it() {
 }
 
 #[test]
-fn stop_ends_it_and_start_starts_another() {
+fn a_second_one_on_the_same_port_stops() {
     let wbd = wbd();
-    assert!(wbd.command("stop").status().unwrap().success());
+    let second = Command::new(env!("CARGO_BIN_EXE_wbd"))
+        .arg("serve")
+        .env("WBD_PORT", wbd.port().to_string())
+        .env("WB_DATA_DIR", wbd.dir.path().join("second"))
+        .output()
+        .expect("wbd runs");
+    assert!(!second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("Is wbd running already?"));
+}
+
+#[test]
+fn told_to_stop_it_stops() {
+    let mut wbd = wbd();
+    assert!(wbd.stop().success());
     assert!(std::net::TcpStream::connect(("127.0.0.1", wbd.port())).is_err());
-    assert!(!wbd.dir.path().join("data/wbd.json").exists());
-    let again = wbd.started();
-    assert_ne!(again["token"], wbd.address["token"]);
 }
 
 #[test]
@@ -142,5 +146,5 @@ fn prints_its_version_and_how_it_is_used() {
         .output()
         .expect("wbd runs");
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("wbd start"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("wbd serve"));
 }

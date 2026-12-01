@@ -1,6 +1,6 @@
 //! The pages connected to wbd, each over a WebSocket on localhost: the app's window, or the
 //! dev server. Every page hears what wbd says on its own; an answer goes only to the page that
-//! asked. A page must show the token `wbd start` printed, and a browser page must be the app's.
+//! asked. A browser page must be the app's: no web page you visit may talk to wbd.
 
 use std::sync::{Arc, Mutex};
 
@@ -35,17 +35,11 @@ impl Pages {
     }
 }
 
-/// Whether a page may connect: it shows the token, and if it says where it is from, it is the
-/// app's page. A program that is no browser says nothing of where it is from.
-fn admitted(request: &Request, token: &str) -> bool {
-    let shown = request
-        .uri()
-        .query()
-        .into_iter()
-        .flat_map(|query| query.split('&'))
-        .find_map(|pair| pair.strip_prefix("token="));
+/// Whether a page may connect: if it says where it is from, it is the app's page. A browser
+/// always says; a program that is no browser, like the dev server, says nothing.
+fn admitted(request: &Request) -> bool {
     let origin = request.headers().get("origin");
-    shown == Some(token) && origin.is_none_or(|origin| origin.as_bytes() == ORIGIN.as_bytes())
+    origin.is_none_or(|origin| origin.as_bytes() == ORIGIN.as_bytes())
 }
 
 /// What you type in a terminal is answered in the order it came, not alongside the rest.
@@ -55,9 +49,9 @@ fn typed(line: &str) -> bool {
 
 /// Talks with one page until it hangs up. What it started goes on without it.
 #[allow(clippy::result_large_err)] // The refusal is the type tungstenite takes.
-pub async fn serve(ctx: Arc<Ctx>, pages: Pages, stream: TcpStream, token: Arc<str>) {
+pub async fn serve(ctx: Arc<Ctx>, pages: Pages, stream: TcpStream) {
     let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
-        if admitted(request, &token) {
+        if admitted(request) {
             return Ok(response);
         }
         let mut refused = ErrorResponse::new(None);
@@ -112,8 +106,8 @@ mod tests {
     use super::*;
     use tokio_tungstenite::tungstenite::http;
 
-    fn request(uri: &str, origin: Option<&str>) -> Request {
-        let mut request = http::Request::builder().uri(uri);
+    fn request(origin: Option<&str>) -> Request {
+        let mut request = http::Request::builder().uri("/");
         if let Some(origin) = origin {
             request = request.header("origin", origin);
         }
@@ -121,18 +115,10 @@ mod tests {
     }
 
     #[test]
-    fn only_a_page_with_the_token_from_the_app_or_no_browser_gets_in() {
-        assert!(admitted(&request("/?token=abc", None), "abc"));
-        assert!(admitted(&request("/?token=abc", Some(ORIGIN)), "abc"));
-        assert!(!admitted(&request("/?token=abd", None), "abc"));
-        assert!(!admitted(&request("/", None), "abc"));
-        assert!(!admitted(
-            &request("/?token=abc", Some("https://evil.example")),
-            "abc"
-        ));
-        assert!(!admitted(
-            &request("/?token=abc", Some("http://tauri.localhost.evil")),
-            "abc"
-        ));
+    fn only_the_app_or_no_browser_gets_in() {
+        assert!(admitted(&request(None)));
+        assert!(admitted(&request(Some(ORIGIN))));
+        assert!(!admitted(&request(Some("https://evil.example"))));
+        assert!(!admitted(&request(Some("http://tauri.localhost.evil"))));
     }
 }

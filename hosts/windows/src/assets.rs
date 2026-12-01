@@ -13,7 +13,7 @@ use windows::{
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
-const POLICY: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:*; frame-src 'none'; object-src 'none'; base-uri 'none'";
+const POLICY: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:7140; frame-src 'none'; object-src 'none'; base-uri 'none'";
 
 pub fn serve(view: &ICoreWebView2, env: ICoreWebView2Environment) -> Result<()> {
     let mut token = 0;

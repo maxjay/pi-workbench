@@ -1,5 +1,6 @@
 #!/bin/sh
-# Packages a built wbd as a .deb that puts it in /usr/bin:
+# Packages a built wbd as a .deb that puts it in /usr/bin, with a systemd user service that
+# runs it for every user while WSL runs:
 #
 #   scripts/deb.sh path/to/wbd out/
 #
@@ -13,8 +14,11 @@ version=$("$binary" --version | tr '-' '~')
 root=$(mktemp -d)
 chmod 755 "$root"
 trap 'rm -rf "$root"' EXIT
+dist="$(dirname "$0")/../crates/wbd/dist"
 install -D -m 755 "$binary" "$root/usr/bin/wbd"
+install -D -m 644 "$dist/wbd.service" "$root/usr/lib/systemd/user/wbd.service"
 mkdir -p "$root/DEBIAN"
+install -m 755 "$dist/postinst" "$dist/prerm" "$root/DEBIAN/"
 cat > "$root/DEBIAN/control" <<EOF
 Package: wbd
 Version: $version
@@ -25,7 +29,7 @@ Priority: optional
 Homepage: https://workbench.maxjay.dev
 Description: Workbench's daemon in WSL
  It does the work the Workbench window asks for, next to your code, the
- agents and dova. The window starts it.
+ agents and dova. It runs as a systemd user service while WSL does.
 EOF
 mkdir -p "$out"
 deb="$out/wbd_${version}_amd64.deb"

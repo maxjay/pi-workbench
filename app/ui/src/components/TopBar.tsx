@@ -12,7 +12,7 @@ import { tickets } from '../state/tickets';
 import { Glyph } from './Glyph';
 import { pullHue, ticketHue } from './hues';
 
-const words = () => (status() === 'connecting' ? 'Starting wbd' : (stopReason() ?? 'wbd stopped'));
+const words = () => (status() === 'connecting' ? 'Connecting to wbd' : (stopReason() ?? 'wbd stopped'));
 
 /** The number of the pull request or the ticket a tab shows. */
 const numberOf = (tab: TabId) => pullOf(tab)?.pr ?? ticketOf(tab)?.id;

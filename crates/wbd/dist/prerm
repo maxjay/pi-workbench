@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stops wbd for every user before it is removed. An upgrade restarts it after (postinst).
+set -e
+[ "$1" = remove ] || exit 0
+for dir in /run/user/*; do
+  [ -d "$dir/systemd" ] || continue
+  user=$(getent passwd "${dir##*/}" | cut -d: -f1)
+  [ -n "$user" ] || continue
+  systemctl --user -M "$user@" stop wbd.service >/dev/null 2>&1 || true
+done
+systemctl --global disable wbd.service >/dev/null 2>&1 || true

@@ -69,8 +69,11 @@ export function Home() {
       <Show when={status() === 'down'}>
         <p class="home-down" role="alert">
           <span class="note-failed">{stopReason() ?? 'wbd stopped'}</span>
+          <span class="dim">
+            In WSL: <code>systemctl --user start wbd</code>. This connects when it's up.
+          </span>
           <button type="button" class="button" onClick={() => void connect()}>
-            Start it again
+            Try now
           </button>
         </p>
       </Show>

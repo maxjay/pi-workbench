@@ -1,11 +1,10 @@
 //! wbd: the workbench's daemon inside WSL, next to the code and the agents. It runs on its
-//! own (see `daemon`), and pages connect to it over a WebSocket (see `pages`): JSON-RPC, one
-//! object per message.
+//! own, as a systemd user service, and listens on 127.0.0.1:7140. Pages connect to it over a
+//! WebSocket (see `pages`): JSON-RPC, one object per message.
 
 mod agent;
 mod codespaces;
 mod conversations;
-mod daemon;
 mod dova;
 mod error;
 mod files;
@@ -41,6 +40,9 @@ use tokio::sync::mpsc;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Where wbd listens, on localhost, and where the window looks for it. `WBD_PORT` moves it.
+const PORT: u16 = 7140;
+
 /// What wbd keeps between calls.
 struct Ctx {
     /// What wbd says on its own, for every page.
@@ -61,10 +63,7 @@ struct Ctx {
 }
 
 const USAGE: &str =
-    "wbd start            start the workbench daemon unless it runs, and print how to reach it
-wbd start --hold     the same, then stay until input closes, keeping WSL up
-wbd stop             stop the daemon, and every agent and terminal it runs
-wbd serve            be the daemon, here
+    "wbd serve        be the workbench daemon (systemd runs it: systemctl --user status wbd)
 wbd --version";
 
 fn main() -> ExitCode {
@@ -81,9 +80,6 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["serve"] => serve(data_dir()),
-        ["start"] => daemon::start(&data_dir(), false),
-        ["start", "--hold"] => daemon::start(&data_dir(), true),
-        ["stop"] => daemon::stop(&data_dir()),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -94,24 +90,33 @@ fn main() -> ExitCode {
 /// The daemon: answers the pages that connect, until it is told to stop.
 #[tokio::main(flavor = "current_thread")]
 async fn serve(data: PathBuf) -> ExitCode {
-    // A Windows program run from WSL reaches Windows through a socket. The one a session was
-    // given goes when the session does; init's lasts as long as WSL. The daemon outlives the
-    // session that started it, and so do the agents and shells it starts.
+    // A Windows program run from WSL reaches Windows through a socket. A systemd service is
+    // given none; init's lasts as long as WSL. The agents and shells wbd starts use it.
     let interop = Path::new("/run/WSL/1_interop");
     if interop.exists() {
         // Nothing else runs yet that reads the environment.
         unsafe { std::env::set_var("WSL_INTEROP", interop) };
     }
-    let _lock = match daemon::lock(&data) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => {
-            eprintln!("wbd is running already");
-            return ExitCode::FAILURE;
-        }
+    // Only one wbd can have the port, so a second one stops here.
+    let port = match std::env::var("WBD_PORT") {
+        Ok(port) => match port.parse() {
+            Ok(port) => port,
+            Err(_) => {
+                eprintln!("WBD_PORT is not a port: {port}");
+                return ExitCode::FAILURE;
+            }
+        },
+        Err(_) => PORT,
+    };
+    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+        Ok(listener) => listener,
         Err(err) => {
-            eprintln!("couldn't take {}: {err}", data.join("wbd.lock").display());
+            eprintln!("couldn't listen on 127.0.0.1:{port}: {err}. Is wbd running already?");
             return ExitCode::FAILURE;
         }
+    };
+    let Ok(address) = listener.local_addr() else {
+        return ExitCode::FAILURE;
     };
     // A bug that stops one call is written where the Log page shows it.
     let before = std::panic::take_hook();
@@ -177,19 +182,6 @@ async fn serve(data: PathBuf) -> ExitCode {
     // Nothing is asked of dova unless the page asks: the checkouts of pull requests that ended
     // are removed when you complete or abandon one from here (`pulls.sweep`).
 
-    let listening = async {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let token = daemon::token()?;
-        daemon::announce(&data, listener.local_addr()?.port(), &token)?;
-        std::io::Result::Ok((listener, Arc::<str>::from(token)))
-    };
-    let (listener, token) = match listening.await {
-        Ok(listening) => listening,
-        Err(err) => {
-            eprintln!("couldn't listen for pages: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
     let (Ok(mut terminate), Ok(mut interrupt)) = (
         signal(SignalKind::terminate()),
         signal(SignalKind::interrupt()),
@@ -197,12 +189,12 @@ async fn serve(data: PathBuf) -> ExitCode {
         eprintln!("couldn't listen for signals");
         return ExitCode::FAILURE;
     };
+    println!("wbd {VERSION} listening on {address}");
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 if let Ok((stream, _)) = accepted {
-                    let page = pages::serve(ctx.clone(), pages.clone(), stream, token.clone());
-                    tokio::spawn(page);
+                    tokio::spawn(pages::serve(ctx.clone(), pages.clone(), stream));
                 }
             }
             _ = terminate.recv() => break,
@@ -211,7 +203,6 @@ async fn serve(data: PathBuf) -> ExitCode {
     }
 
     // Told to stop: end the agents and the shells, then go.
-    daemon::withdraw(&data);
     ctx.conversations.shutdown();
     ctx.terminals.shutdown();
     if let Some(socket) = socket {

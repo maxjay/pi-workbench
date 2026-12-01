@@ -1,5 +1,5 @@
-use crate::{AppResult, daemon::Command};
-use std::{cell::Cell, path::PathBuf, rc::Rc, sync::mpsc};
+use crate::AppResult;
+use std::{path::PathBuf, sync::mpsc};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
@@ -24,11 +24,7 @@ fn document(uri: &str) -> bool {
     )
 }
 
-pub fn create(
-    hwnd: HWND,
-    commands: mpsc::Sender<Command>,
-    generation: Rc<Cell<u64>>,
-) -> AppResult<ICoreWebView2Controller> {
+pub fn create(hwnd: HWND) -> AppResult<ICoreWebView2Controller> {
     unsafe {
         let local = take_pwstr(SHGetKnownFolderPath(
             &FOLDERID_LocalAppData,
@@ -107,11 +103,7 @@ pub fn create(
                 }
                 args.TryGetWebMessageAsString(&mut ptr)?;
                 let message = take_pwstr(ptr);
-                if message == "start" {
-                    let id = generation.get() + 1;
-                    generation.set(id);
-                    let _ = commands.send(Command::Start(id));
-                } else if let Some(url) = message.strip_prefix("open:")
+                if let Some(url) = message.strip_prefix("open:")
                     && url.starts_with("https://")
                     && !url.chars().any(char::is_control)
                 {

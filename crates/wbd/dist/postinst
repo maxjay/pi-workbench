@@ -1,0 +1,12 @@
+#!/bin/sh
+# Enables wbd for every user, and (re)starts it for those whose systemd runs now, so an
+# upgrade takes effect at once.
+set -e
+systemctl --global enable wbd.service >/dev/null 2>&1 || true
+for dir in /run/user/*; do
+  [ -d "$dir/systemd" ] || continue
+  user=$(getent passwd "${dir##*/}" | cut -d: -f1)
+  [ -n "$user" ] || continue
+  systemctl --user -M "$user@" daemon-reload >/dev/null 2>&1 || true
+  systemctl --user -M "$user@" restart wbd.service >/dev/null 2>&1 || true
+done
