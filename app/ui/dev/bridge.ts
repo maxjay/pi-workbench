@@ -1,12 +1,12 @@
 // Development only: lets the page run in a plain browser, outside the app.
 // `npm run dev` passes the page's WebSocket at /wbd through to the wbd daemon
-// on 127.0.0.1:7140 (WBD_PORT moves it), the way the app's page talks to it
+// on 127.0.0.1:7140, the way the app's page talks to it
 // directly. wbd runs on its own, in WSL.
 
 import type { Plugin } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
 
-const PORT = Number(process.env.WBD_PORT ?? 7140);
+const PORT = 7140;
 
 /** Connects, passing what wbd says to `hear` from the start: it says `ready` the moment it opens. */
 function open(hear: (line: string) => void): Promise<WebSocket> {

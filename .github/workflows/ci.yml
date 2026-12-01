@@ -1,6 +1,6 @@
 # Build the Linux daemon, the page and the standalone Windows app.
 # A v2 tag publishes workbench.exe to GitHub and workbench.maxjay.dev.
-# A wbd-v tag publishes wbd and its .deb the same way.
+# A wbd-v tag publishes wbd and its .deb to GitHub.
 name: ci
 
 on:
@@ -133,7 +133,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   site:
-    needs: [release, release-wbd]
-    if: always() && (needs.release.result == 'success' || needs.release-wbd.result == 'success')
+    needs: release
     uses: ./.github/workflows/site.yml
     secrets: inherit

@@ -1,6 +1,6 @@
-//! wbd: the workbench's daemon inside WSL, next to the code and the agents. It runs on its
-//! own, as a systemd user service, and listens on 127.0.0.1:7140. Pages connect to it over a
-//! WebSocket (see `pages`): JSON-RPC, one object per message.
+//! wbd: the workbench's daemon inside WSL, next to the code and the agents. `wbd serve` listens
+//! on 127.0.0.1:7140, and pages connect to it over a WebSocket (see `pages`): JSON-RPC, one
+//! object per message.
 
 mod agent;
 mod codespaces;
@@ -40,7 +40,8 @@ use tokio::sync::mpsc;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Where wbd listens, on localhost, and where the window looks for it. `WBD_PORT` moves it.
+/// Where wbd listens, on localhost, and where the window looks for it. The tests set
+/// `WBD_PORT` to run a wbd each.
 const PORT: u16 = 7140;
 
 /// What wbd keeps between calls.
@@ -62,8 +63,7 @@ struct Ctx {
     watch: watch::Watch,
 }
 
-const USAGE: &str =
-    "wbd serve        be the workbench daemon (systemd runs it: systemctl --user status wbd)
+const USAGE: &str = "wbd serve        be the workbench daemon, on 127.0.0.1:7140
 wbd --version";
 
 fn main() -> ExitCode {
@@ -90,8 +90,8 @@ fn main() -> ExitCode {
 /// The daemon: answers the pages that connect, until it is told to stop.
 #[tokio::main(flavor = "current_thread")]
 async fn serve(data: PathBuf) -> ExitCode {
-    // A Windows program run from WSL reaches Windows through a socket. A systemd service is
-    // given none; init's lasts as long as WSL. The agents and shells wbd starts use it.
+    // A Windows program run from WSL reaches Windows through a socket. A daemon may have been
+    // given none, or one that goes with the shell that started it; init's lasts as long as WSL. The agents and shells wbd starts use it.
     let interop = Path::new("/run/WSL/1_interop");
     if interop.exists() {
         // Nothing else runs yet that reads the environment.

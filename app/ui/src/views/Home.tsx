@@ -6,7 +6,7 @@ import { createAction } from '../components/action';
 import { Glyph } from '../components/Glyph';
 import { openFolderDialog } from '../components/OpenFolder';
 import { openPalette } from '../components/Palette';
-import { ask, connect, status, stopReason } from '../daemon';
+import { ask, status, stopReason } from '../daemon';
 import type { CodespaceView } from '../protocol/CodespaceView';
 import { codespaces, refreshCodespaces } from '../state/codespaces';
 import { agentName, defaultAgent, start } from '../state/conversations';
@@ -69,12 +69,6 @@ export function Home() {
       <Show when={status() === 'down'}>
         <p class="home-down" role="alert">
           <span class="note-failed">{stopReason() ?? 'wbd stopped'}</span>
-          <span class="dim">
-            In WSL: <code>systemctl --user start wbd</code>. This connects when it's up.
-          </span>
-          <button type="button" class="button" onClick={() => void connect()}>
-            Try now
-          </button>
         </p>
       </Show>
 

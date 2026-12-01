@@ -2,7 +2,7 @@
 // `ask` sends a call and resolves with its answer, `onEvent` hears what wbd
 // says on its own. JSON-RPC 2.0, one object per WebSocket message.
 //
-// wbd is a daemon in WSL, run by systemd, on 127.0.0.1:7140. The app's page
+// wbd is a daemon in WSL, on 127.0.0.1:7140. The app's page
 // talks to it there. In a plain browser (`npm run dev`) the dev server passes
 // the messages through. While wbd isn't there, the page tries again now and
 // then, and carries on when it is.
